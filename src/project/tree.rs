@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
-        Icon, IconName,
+        Icon, IconName, h_flex,
         label::Label,
         list::ListItem,
         tree::{TreeEvent, TreeItem, TreeState, tree},
@@ -191,30 +191,56 @@ impl Render for ProjectTree {
                     .gap_1()
                     .pr_2()
                     .pl(px(8. + entry.depth() as f32 * 16.))
-                    .child(if entry.is_folder() {
-                        Icon::new(if entry.is_expanded() {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size_4()
-                        .into_any_element()
-                    } else {
-                        div().w_4().into_any_element()
-                    })
                     .child(
-                        Icon::new(if entry.is_folder() {
-                            if entry.is_expanded() {
-                                IconName::FolderOpen
-                            } else {
-                                IconName::Folder
-                            }
-                        } else {
-                            IconName::File
-                        })
-                        .size_4(),
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id(("tree-arrow", index))
+                                    .test_support()
+                                    .size_4()
+                                    .flex_shrink_0()
+                                    .child(if entry.is_folder() {
+                                        Icon::new(if entry.is_expanded() {
+                                            IconName::ChevronDown
+                                        } else {
+                                            IconName::ChevronRight
+                                        })
+                                        .size_4()
+                                        .into_any_element()
+                                    } else {
+                                        div().into_any_element()
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id(("tree-icon", index))
+                                    .test_support()
+                                    .size_4()
+                                    .flex_shrink_0()
+                                    .child(
+                                        Icon::new(if entry.is_folder() {
+                                            if entry.is_expanded() {
+                                                IconName::FolderOpen
+                                            } else {
+                                                IconName::Folder
+                                            }
+                                        } else {
+                                            IconName::File
+                                        })
+                                        .size_4(),
+                                    ),
+                            )
+                            .child(
+                                Label::new(entry.item().label.clone())
+                                    .id(("tree-name", index))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate(),
+                            ),
                     )
-                    .child(Label::new(entry.item().label.clone()).truncate())
                     .on_click(move |_, window, cx| {
                         let _ = view.update(cx, |this, cx| {
                             this.state.focus_handle(cx).focus(window, cx);

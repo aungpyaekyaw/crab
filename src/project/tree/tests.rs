@@ -125,3 +125,87 @@ fn keyboard_opens_same_named_files_using_their_full_paths(cx: &mut TestAppContex
     );
     view.read_with(cx, |tree, _| assert_eq!(tree.nodes.len(), 4));
 }
+
+#[gpui_kit::test]
+fn tree_rows_keep_icons_and_long_names_aligned_inside_the_panel(cx: &mut TestAppContext) {
+    use gpui_kit::{ParentElement, Styled, div, px, size};
+
+    let directory = TestDirectory::new();
+    let folder = "a-folder-with-a-name-long-enough-to-need-truncation";
+    let nested = "a-nested-file-with-a-name-long-enough-to-need-truncation.txt";
+    let root_file = "z-root-file-with-a-name-long-enough-to-need-truncation.txt";
+    fs::create_dir(directory.0.join(folder)).unwrap();
+    fs::write(directory.0.join(folder).join(nested), "nested").unwrap();
+    fs::write(directory.0.join(root_file), "root").unwrap();
+    let entries = read_directory(&directory.0).unwrap();
+    cx.update(gpui_kit::init);
+    let handle = cx.add_window(|window, cx| {
+        let tree = cx.new(|cx| ProjectTree::new(&directory.0, &entries, cx));
+        let panel = cx.new(|_| TestPanel(tree));
+        Root::new(panel, window, cx)
+    });
+    struct TestPanel(gpui_kit::Entity<ProjectTree>);
+    impl gpui_kit::Render for TestPanel {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            div().w(px(240.)).h_full().child(self.0.clone())
+        }
+    }
+    for viewport in [size(px(1000.), px(700.)), size(px(480.), px(320.))] {
+        cx.simulate_window_resize(handle.into(), viewport);
+        for expanded in [false, true] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let row = window.find_by_label(folder);
+                if row.expanded() != Some(expanded) {
+                    let point = row.bounds().center();
+                    window.pointer_down(point, MouseButton::Left, cx);
+                    window.pointer_up(point, MouseButton::Left, cx);
+                }
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let names = if expanded {
+                    vec![folder, nested, root_file]
+                } else {
+                    vec![folder, root_file]
+                };
+                let mut previous_bottom = px(0.);
+                for (index, name) in names.iter().enumerate() {
+                    let row = window.find_by_label(name).bounds();
+                    let arrow = window.find(("tree-arrow", index)).bounds();
+                    let icon = window.find(("tree-icon", index)).bounds();
+                    let label = window.find(("tree-name", index)).bounds();
+                    assert!(row.origin.y >= previous_bottom);
+                    assert_eq!(row.size.height, px(28.));
+                    assert_eq!(arrow.size, size(px(16.), px(16.)));
+                    assert_eq!(icon.size, size(px(16.), px(16.)));
+                    assert!(arrow.right() <= icon.origin.x);
+                    assert!(icon.right() <= label.origin.x);
+                    assert!(label.size.width > px(0.));
+                    assert!(label.right() <= row.right());
+                    assert!(row.right() <= px(240.));
+                    for bounds in [arrow, icon, label] {
+                        assert!(
+                            bounds.origin.y >= row.origin.y,
+                            "{name}: content starts above row"
+                        );
+                        assert!(
+                            bounds.bottom() <= row.bottom(),
+                            "{name}: content spills into the next row"
+                        );
+                    }
+                    let depth = usize::from(*name == nested);
+                    assert_eq!(arrow.origin.x, px(8. + depth as f32 * 16.));
+                    previous_bottom = row.bottom();
+                }
+            })
+            .unwrap();
+        }
+    }
+}
