@@ -1,0 +1,229 @@
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{
+    component::{
+        Icon, IconName,
+        label::Label,
+        list::ListItem,
+        tree::{TreeEvent, TreeItem, TreeState, tree},
+    },
+    *,
+};
+
+use super::{
+    FileSelected,
+    directory::{ProjectEntry, read_directory},
+};
+
+struct Node {
+    path: PathBuf,
+    item: TreeItem,
+    children: Option<Vec<usize>>,
+    loading: bool,
+    error: Option<String>,
+}
+
+pub(super) struct ProjectTree {
+    state: Entity<TreeState>,
+    roots: Vec<usize>,
+    nodes: Vec<Node>,
+    _subscription: Subscription,
+}
+
+impl EventEmitter<FileSelected> for ProjectTree {}
+
+impl ProjectTree {
+    pub(super) fn new(directory: &Path, entries: &[ProjectEntry], cx: &mut Context<Self>) -> Self {
+        let state = cx.new(|cx| TreeState::new(cx));
+        let subscription = cx.subscribe(&state, |this, _, event: &TreeEvent, cx| {
+            if let TreeEvent::Expanded(id) = event
+                && let Ok(index) = id.parse::<usize>()
+            {
+                this.load_children(index, cx);
+            }
+        });
+        let mut this = Self {
+            state,
+            roots: Vec::new(),
+            nodes: Vec::new(),
+            _subscription: subscription,
+        };
+        this.roots = this.add_entries(directory, entries);
+        this.refresh(cx);
+        this
+    }
+
+    fn add_entries(&mut self, directory: &Path, entries: &[ProjectEntry]) -> Vec<usize> {
+        entries
+            .iter()
+            .map(|entry| {
+                let index = self.nodes.len();
+                let mut item =
+                    TreeItem::new(index.to_string(), entry.name.to_string_lossy().into_owned());
+                if entry.is_directory {
+                    // A placeholder keeps unloaded and empty directories expandable.
+                    item.children
+                        .push(TreeItem::new(format!("{index}-status"), "Loading…").disabled(true));
+                }
+                self.nodes.push(Node {
+                    path: directory.join(&entry.name),
+                    item,
+                    children: None,
+                    loading: false,
+                    error: None,
+                });
+                index
+            })
+            .collect()
+    }
+
+    fn item(&self, index: usize) -> TreeItem {
+        let node = &self.nodes[index];
+        let mut item = node.item.clone();
+        if item.is_folder() {
+            item.children = match node
+                .children
+                .as_ref()
+                .filter(|children| !children.is_empty())
+            {
+                Some(children) => children.iter().map(|&child| self.item(child)).collect(),
+                None => vec![
+                    TreeItem::new(
+                        format!("{index}-status"),
+                        node.error.clone().unwrap_or_else(|| {
+                            if node.children.is_some() {
+                                "Empty folder"
+                            } else {
+                                "Loading…"
+                            }
+                            .into()
+                        }),
+                    )
+                    .disabled(true),
+                ],
+            };
+        }
+        item
+    }
+
+    fn refresh(&self, cx: &mut Context<Self>) {
+        let items: Vec<_> = self.roots.iter().map(|&index| self.item(index)).collect();
+        self.state.update(cx, |state, cx| {
+            let selected = state.selected_item().map(|item| item.id.clone());
+            state.set_items(items, cx);
+            let index = selected.and_then(|id| state.index_of(&id));
+            state.set_selected_index(index, cx);
+        });
+    }
+
+    fn load_children(&mut self, index: usize, cx: &mut Context<Self>) {
+        let node = &mut self.nodes[index];
+        if node.loading || node.children.is_some() {
+            return;
+        }
+        node.loading = true;
+        node.error = None;
+        let path = node.path.clone();
+        self.refresh(cx);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { read_directory(&path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.nodes[index].loading = false;
+                match result {
+                    Ok(entries) => {
+                        let path = this.nodes[index].path.clone();
+                        let children = this.add_entries(&path, &entries);
+                        this.nodes[index].children = Some(children);
+                    }
+                    Err(error) => {
+                        this.nodes[index].error = Some(format!(
+                            "Cannot read folder: {error}. Collapse and expand to retry."
+                        ))
+                    }
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn open_file(&self, id: &str, cx: &mut Context<Self>) -> bool {
+        if let Ok(index) = id.parse::<usize>()
+            && let Some(node) = self.nodes.get(index)
+            && !node.item.is_folder()
+        {
+            cx.emit(FileSelected(node.path.clone()));
+            return true;
+        }
+        false
+    }
+
+    fn confirm(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key != "enter" || event.keystroke.modifiers.modified() {
+            return;
+        }
+        let selected = self
+            .state
+            .read(cx)
+            .selected_item()
+            .map(|item| item.id.clone());
+        if selected.is_some_and(|id| self.open_file(&id, cx)) {
+            cx.stop_propagation();
+        }
+    }
+}
+
+impl Render for ProjectTree {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        div()
+            .id("project-tree")
+            .size_full()
+            .capture_key_down(cx.listener(Self::confirm))
+            .child(tree(&self.state, move |index, entry, _, _, _| {
+                let id = entry.item().id.clone();
+                let view = view.clone();
+                ListItem::new(index)
+                    .h(px(28.))
+                    .gap_1()
+                    .pr_2()
+                    .pl(px(8. + entry.depth() as f32 * 16.))
+                    .child(if entry.is_folder() {
+                        Icon::new(if entry.is_expanded() {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size_4()
+                        .into_any_element()
+                    } else {
+                        div().w_4().into_any_element()
+                    })
+                    .child(
+                        Icon::new(if entry.is_folder() {
+                            if entry.is_expanded() {
+                                IconName::FolderOpen
+                            } else {
+                                IconName::Folder
+                            }
+                        } else {
+                            IconName::File
+                        })
+                        .size_4(),
+                    )
+                    .child(Label::new(entry.item().label.clone()).truncate())
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.state.focus_handle(cx).focus(window, cx);
+                            this.open_file(&id, cx);
+                        });
+                    })
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -14,8 +14,12 @@ cargo run
 ```
 
 Choose **File → Open Directory…** (Cmd+O on macOS, Ctrl+O elsewhere).
-The fixed left panel lists immediate folders and files, including hidden entries,
-with folders first and names sorted alphabetically. The list scrolls when needed.
+The fixed left panel shows an expandable file tree, including hidden entries,
+with folders first and names sorted alphabetically. Click a folder to expand or
+collapse it; its children load in the background when first expanded. Empty
+folders and read errors appear inline. Collapse and expand a failed folder to retry.
+Use arrow keys to navigate and expand folders, and Enter to open the selected file.
+The tree scrolls when needed.
 On macOS, File is in the system menu bar.
 
 Click a file in the Project panel to open a tab. Opening it again selects the
@@ -30,8 +34,8 @@ Saves replace the file atomically and reject detected external changes rather
 than overwriting them. Copy your edits elsewhere before resolving a disk conflict.
 
 Only UTF-8 text files are supported. Local file I/O is synchronous for now, so
-large files or slow disks may briefly pause the UI. Folder expansion and automatic
-directory refresh are not implemented; reopen the directory to refresh its listing.
+large files or slow disks may briefly pause the UI. Automatic directory refresh
+is not implemented; reopen the project directory to refresh its tree.
 
 ## Code structure
 
@@ -43,6 +47,7 @@ directory refresh are not implemented; reopen the directory to refresh its listi
 - `src/editor/document.rs`: text editor state, dirty indicators, and save-on-blur handling.
 - `src/editor/file.rs`: text-file validation and atomic saves with conflict checks.
 - `src/project/panel.rs`: project-panel state, directory picker, background loading, and rendering.
+- `src/project/tree.rs`: lazy folder expansion, tree navigation, and nested file selection.
 - `src/project/directory.rs`: filesystem reads and entry sorting, independent of the UI.
 
 The project panel emits file-selection events; the workspace routes them to the
@@ -58,5 +63,5 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Tests cover layout, directory selection, file opening, editing, tabs, blur saves,
+Tests cover layout, directory selection, folder expansion, nested file opening, editing, tabs, blur saves,
 close protection, binary rejection, external changes, and file permissions.

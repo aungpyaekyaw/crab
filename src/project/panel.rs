@@ -1,17 +1,13 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    component::{
-        ActiveTheme, IconName,
-        label::Label,
-        sidebar::{Sidebar, SidebarMenuItem},
-        v_flex,
-    },
+    component::{ActiveTheme, label::Label, v_flex},
     prelude::FluentBuilder,
     *,
 };
 
 use super::directory::{ProjectEntry, read_directory};
+use super::tree::ProjectTree;
 
 pub(crate) struct FileSelected(pub PathBuf);
 
@@ -21,6 +17,8 @@ pub(crate) struct ProjectPanel {
     entries: Vec<ProjectEntry>,
     error: Option<String>,
     loading: bool,
+    tree: Option<Entity<ProjectTree>>,
+    _tree_subscription: Option<Subscription>,
 }
 
 impl EventEmitter<FileSelected> for ProjectPanel {}
@@ -63,6 +61,12 @@ impl ProjectPanel {
                 this.loading = false;
                 match result {
                     Ok(Some((directory, entries))) => {
+                        let tree = cx.new(|cx| ProjectTree::new(&directory, &entries, cx));
+                        this._tree_subscription =
+                            Some(cx.subscribe(&tree, |_, _, event: &FileSelected, cx| {
+                                cx.emit(FileSelected(event.0.clone()));
+                            }));
+                        this.tree = Some(tree);
                         this.directory = Some(directory);
                         this.entries = entries;
                     }
@@ -98,36 +102,20 @@ impl Render for ProjectPanel {
                 self.directory.is_some() && self.entries.is_empty(),
                 |header| header.child(Label::new("This directory is empty.").text_sm()),
             );
-        div()
+        v_flex()
             .id("project-panel")
             .test_support()
             .h_full()
             .w(px(240.))
             .flex_shrink_0()
-            .child(
-                Sidebar::new("project-sidebar")
-                    .w_full()
-                    .collapsible(false)
-                    .header(header)
-                    // shortcut: list immediate entries only; add a tree when folder navigation is needed.
-                    .children(self.entries.iter().map(|entry| {
-                        SidebarMenuItem::new(entry.name.to_string_lossy().into_owned())
-                            .icon(if entry.is_directory {
-                                IconName::Folder
-                            } else {
-                                IconName::File
-                            })
-                            .when_some(
-                                self.directory.as_ref().filter(|_| !entry.is_directory),
-                                |item, directory| {
-                                    let path = directory.join(&entry.name);
-                                    item.on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.emit(FileSelected(path.clone()))
-                                    }))
-                                },
-                            )
-                    })),
-            )
+            .bg(cx.theme().tokens.sidebar)
+            .text_color(cx.theme().sidebar_foreground)
+            .border_r_1()
+            .border_color(cx.theme().sidebar_border)
+            .child(header.p_3())
+            .when_some(self.tree.as_ref(), |panel, tree| {
+                panel.child(div().flex_1().min_h_0().child(tree.clone()))
+            })
     }
 }
 

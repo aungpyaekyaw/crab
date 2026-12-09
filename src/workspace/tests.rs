@@ -73,7 +73,7 @@ fn open_directory_action_reaches_project_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn project_click_opens_editor_and_window_blur_saves_without_losing_conflicts(
+fn nested_project_file_opens_editor_and_window_blur_saves_without_losing_conflicts(
     cx: &mut TestAppContext,
 ) {
     use crate::test_support::TestDirectory;
@@ -81,7 +81,9 @@ fn project_click_opens_editor_and_window_blur_saves_without_losing_conflicts(
     use std::fs;
 
     let directory = TestDirectory::new();
-    let path = directory.0.join("notes.txt");
+    fs::create_dir_all(directory.0.join("src/deep")).unwrap();
+    fs::write(directory.0.join("root.txt"), "root file").unwrap();
+    let path = directory.0.join("src/deep/notes.txt");
     fs::write(&path, "original").unwrap();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -99,6 +101,15 @@ fn project_click_opens_editor_and_window_blur_saves_without_losing_conflicts(
     cx.run_until_parked();
     cx.simulate_path_prompt_response(|_| Some(vec![directory.0.clone()]));
     cx.run_until_parked();
+    for folder in ["src", "deep"] {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let row = window.find_by_label(folder).bounds().center();
+            window.pointer_down(row, MouseButton::Left, cx);
+            window.pointer_up(row, MouseButton::Left, cx);
+        });
+        cx.run_until_parked();
+    }
     cx.update(|window, cx| {
         window.render_frame(cx);
         let row = window.find_by_label("notes.txt").bounds().center();
@@ -147,6 +158,10 @@ fn project_click_opens_editor_and_window_blur_saves_without_losing_conflicts(
     fs::write(&path, "saved on window blur").unwrap();
     assert!(cx.simulate_close());
     assert_eq!(fs::read_to_string(&path).unwrap(), "unsaved conflict");
+    assert_eq!(
+        fs::read_to_string(directory.0.join("root.txt")).unwrap(),
+        "root file"
+    );
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click(("close-tab", 0usize), cx);
