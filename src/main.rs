@@ -2,6 +2,7 @@ mod app;
 mod editor;
 mod menu;
 mod project;
+mod terminal;
 mod workspace;
 
 #[cfg(test)]

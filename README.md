@@ -2,7 +2,7 @@
 
 A Rust desktop editor built with [GPUI Kit](https://gpui-kit.com/).
 Open a directory from the File menu to list its entries in the left Project panel.
-The UI uses a dark theme with a tabbed text editor.
+The UI uses a dark theme with a tabbed text editor and a bottom terminal dock.
 
 ## Run
 
@@ -21,6 +21,16 @@ folders and read errors appear inline. Collapse and expand a failed folder to re
 Use arrow keys to navigate and expand folders, and Enter to open the selected file.
 The tree scrolls when needed.
 On macOS, File is in the system menu bar.
+
+The bottom dock starts one interactive shell. Click **+** to add a terminal;
+each session stays in the list on the left, keeping its shell and output when
+you switch sessions. Drag the divider above the dock to resize it. Terminals
+support ANSI colors, scrollback, text selection, copy/paste, Tab completion,
+arrow keys, and Ctrl+C. Copy/paste uses Cmd+C/V on macOS and Ctrl+Shift+C/V elsewhere.
+The first shell starts in the app's working directory; terminals created after
+opening a project start in that directory. Existing shells keep their working
+directories. The **×** button stops that terminal's shell; exited sessions keep
+their output until closed. Sessions are not restored after quitting the app.
 
 Click a file in the Project panel to open a tab. Opening it again selects the
 existing tab. Each tab keeps its own text, selection, and undo history. The editor
@@ -49,6 +59,10 @@ is not implemented; reopen the project directory to refresh its tree.
 - `src/project/panel.rs`: project-panel state, directory picker, background loading, and rendering.
 - `src/project/tree.rs`: lazy folder expansion, tree navigation, and nested file selection.
 - `src/project/directory.rs`: filesystem reads and entry sorting, independent of the UI.
+- `src/terminal/dock.rs`: terminal list, active session, and add/close actions.
+- `src/terminal/session.rs`: asynchronous shell startup, terminal view, status, and cleanup.
+- `vendor/gpui-terminal`: pinned terminal emulator and PTY implementation; provenance
+  and the GPUI compatibility change are documented in `UPSTREAM.md`.
 
 The project panel emits file-selection events; the workspace routes them to the
 editor. Each document owns its editing state, while file operations stay separate
@@ -58,10 +72,11 @@ from UI code. Tests live alongside their modules; temporary-file fixtures are in
 ## Check
 
 ```sh
-cargo fmt --check
-cargo test
+cargo fmt -p tiny-editor --check
+cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 ```
 
 Tests cover layout, directory selection, folder expansion, nested file opening, editing, tabs, blur saves,
-close protection, binary rejection, external changes, and file permissions.
+close protection, binary rejection, external changes, file permissions, terminal sessions,
+shell startup failures, and real PTY output, resizing, and exit status.

@@ -1,18 +1,24 @@
 use gpui_kit::{
-    component::{ActiveTheme, h_flex, v_flex},
+    component::{
+        ActiveTheme, h_flex,
+        resizable::{resizable_panel, v_resizable},
+        v_flex,
+    },
     *,
 };
 
 use crate::{
     editor::EditorArea,
     menu::{OpenDirectory, Quit, SaveFile},
-    project::{FileSelected, ProjectPanel},
+    project::{DirectoryOpened, FileSelected, ProjectPanel},
+    terminal::TerminalDock,
 };
 
 pub(crate) struct Workspace {
     focus_handle: FocusHandle,
     project_panel: Entity<ProjectPanel>,
     editor: Entity<EditorArea>,
+    terminal: Entity<TerminalDock>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -22,7 +28,12 @@ impl Workspace {
         focus_handle.focus(window, cx);
         let project_panel = cx.new(|_| ProjectPanel::default());
         let editor = cx.new(|_| EditorArea::default());
+        let terminal = cx.new(|cx| TerminalDock::new(window, cx));
         let subscriptions = vec![
+            cx.subscribe(&project_panel, |this, _, event: &DirectoryOpened, cx| {
+                this.terminal
+                    .update(cx, |terminal, _| terminal.set_directory(event.0.clone()));
+            }),
             cx.subscribe_in(
                 &project_panel,
                 window,
@@ -52,6 +63,7 @@ impl Workspace {
             focus_handle,
             project_panel,
             editor,
+            terminal,
             _subscriptions: subscriptions,
         }
     }
@@ -87,11 +99,24 @@ impl Render for Workspace {
         #[cfg(not(target_os = "macos"))]
         let workspace = workspace.child(crate::menu::menu_bar(cx));
         workspace.child(
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .child(self.project_panel.clone())
-                .child(self.editor.clone()),
+            div().flex_1().min_h_0().child(
+                v_resizable("workspace-panes")
+                    .child(
+                        resizable_panel().size_range(px(100.)..Pixels::MAX).child(
+                            h_flex()
+                                .size_full()
+                                .min_h_0()
+                                .child(self.project_panel.clone())
+                                .child(self.editor.clone()),
+                        ),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size(px(240.))
+                            .size_range(px(120.)..Pixels::MAX)
+                            .child(self.terminal.clone()),
+                    ),
+            ),
         )
     }
 }

@@ -10,6 +10,7 @@ use super::directory::{ProjectEntry, read_directory};
 use super::tree::ProjectTree;
 
 pub(crate) struct FileSelected(pub PathBuf);
+pub(crate) struct DirectoryOpened(pub PathBuf);
 
 #[derive(Default)]
 pub(crate) struct ProjectPanel {
@@ -22,6 +23,7 @@ pub(crate) struct ProjectPanel {
 }
 
 impl EventEmitter<FileSelected> for ProjectPanel {}
+impl EventEmitter<DirectoryOpened> for ProjectPanel {}
 
 impl ProjectPanel {
     pub(crate) fn open_directory(&mut self, cx: &mut Context<Self>) {
@@ -67,6 +69,7 @@ impl ProjectPanel {
                                 cx.emit(FileSelected(event.0.clone()));
                             }));
                         this.tree = Some(tree);
+                        cx.emit(DirectoryOpened(directory.clone()));
                         this.directory = Some(directory);
                         this.entries = entries;
                     }

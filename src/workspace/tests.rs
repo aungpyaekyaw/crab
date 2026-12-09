@@ -28,6 +28,12 @@ fn workspace_fills_the_window_after_resize(cx: &mut TestAppContext) {
             assert_eq!(panel.size.width, px(240.));
             assert_eq!(editor.origin.x, panel.right());
             assert_eq!(editor.right(), workspace.bounds().right());
+            let terminal = window.find("terminal-dock").bounds();
+            assert!(terminal.size.height >= px(120.));
+            assert!(panel.size.height >= px(100.));
+            assert!(terminal.top() >= editor.bottom());
+            assert_eq!(terminal.bottom(), workspace.bounds().bottom());
+            assert_eq!(terminal.size.width, viewport.width);
         })
         .unwrap();
     }
@@ -128,10 +134,35 @@ fn nested_project_file_opens_editor_and_window_blur_saves_without_losing_conflic
             },
             cx,
         );
-        window.input("saved on window blur", cx);
+        window.input("saved on terminal focus", cx);
     });
     cx.run_until_parked();
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("select-terminal", 1usize), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "saved on terminal focus"
+    );
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let input = window.find_by_label("File contents").bounds().center();
+        window.pointer_down(input, MouseButton::Left, cx);
+        window.pointer_up(input, MouseButton::Left, cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("saved on window blur", cx);
+    });
+    cx.run_until_parked();
     cx.deactivate_window();
     assert_eq!(fs::read_to_string(&path).unwrap(), "saved on window blur");
     cx.update(|window, _| window.activate_window());

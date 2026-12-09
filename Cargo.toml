@@ -4,8 +4,14 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[workspace]
+members = ["vendor/gpui-terminal"]
+default-members = ["."]
+resolver = "3"
+
 [dependencies]
 gpui-kit = "0.13.0"
+gpui-terminal = { path = "vendor/gpui-terminal" }
 
 [dev-dependencies]
 gpui-kit = { version = "0.13.0", features = ["test-support"] }
