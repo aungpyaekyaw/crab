@@ -23,8 +23,9 @@ The tree scrolls when needed.
 On macOS, File is in the system menu bar.
 
 The bottom dock starts one interactive shell. Click **+** to add a terminal;
-each session stays in the list on the left, keeping its shell and output when
-you switch sessions. Drag the divider above the dock to resize it. Terminals
+each session appears as a header tab between **Terminal** and **+**, with its own
+close button. Tabs scroll horizontally when needed and keep their shell and
+output when you switch sessions. Drag the divider above the dock to resize it. Terminals
 support ANSI colors, scrollback, text selection, copy/paste, Tab completion,
 arrow keys, and Ctrl+C. Copy/paste uses Cmd+C/V on macOS and Ctrl+Shift+C/V elsewhere.
 The first shell starts in the app's working directory; terminals created after

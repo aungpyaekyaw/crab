@@ -140,7 +140,7 @@ fn nested_project_file_opens_editor_and_window_blur_saves_without_losing_conflic
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
     cx.update(|window, cx| {
         window.render_frame(cx);
-        window.click(("select-terminal", 1usize), cx);
+        window.within("terminal-tabs").click(0usize, cx);
     });
     cx.run_until_parked();
     assert_eq!(

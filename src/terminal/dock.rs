@@ -2,10 +2,11 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     component::{
-        ActiveTheme, IconName, Selectable, Sizable,
+        ActiveTheme, IconName, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         label::Label,
+        tab::{Tab, TabBar},
         v_flex,
     },
     prelude::FluentBuilder,
@@ -24,6 +25,7 @@ pub(crate) struct TerminalDock {
     active: Option<usize>,
     next_number: usize,
     directory: Option<PathBuf>,
+    tab_scroll: ScrollHandle,
 }
 
 impl TerminalDock {
@@ -33,6 +35,7 @@ impl TerminalDock {
             active: None,
             next_number: 1,
             directory: std::env::current_dir().ok(),
+            tab_scroll: ScrollHandle::new(),
         };
         dock.add(false, window, cx);
         dock
@@ -55,11 +58,13 @@ impl TerminalDock {
             session,
             _subscription: subscription,
         });
+        self.tab_scroll.scroll_to_item(self.sessions.len() - 1);
         cx.notify();
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = Some(index);
+        self.tab_scroll.scroll_to_item(index);
         self.sessions[index]
             .session
             .focus_handle(cx)
@@ -103,17 +108,62 @@ impl Render for TerminalDock {
             .text_color(cx.theme().foreground)
             .child(
                 h_flex()
-                    .h_8()
+                    .id("terminal-header")
+                    .test_support()
+                    .min_w_0()
                     .flex_shrink_0()
                     .px_2()
                     .gap_2()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(Label::new("Terminal").text_sm())
+                    .child(
+                        Label::new("Terminal")
+                            .id("terminal-heading")
+                            .text_sm()
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div().min_w_0().child(
+                            TabBar::new("terminal-tabs")
+                                .small()
+                                .selected_index(self.active.unwrap_or(0))
+                                .track_scroll(&self.tab_scroll)
+                                .last_empty_space(div())
+                                .children(self.sessions.iter().enumerate().map(|(index, entry)| {
+                                    let session = entry.session.read(cx);
+                                    Tab::new()
+                                        .label(format!("Terminal {}", session.number))
+                                        .suffix(
+                                            Button::new(("close-terminal", session.number))
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::Close)
+                                                .accessibility_label(format!(
+                                                    "Close Terminal {}",
+                                                    session.number
+                                                ))
+                                                .tooltip(format!(
+                                                    "Close Terminal {} and stop its shell",
+                                                    session.number
+                                                ))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.close(index, window, cx);
+                                                    },
+                                                )),
+                                        )
+                                }))
+                                .on_click(cx.listener(|this, index, window, cx| {
+                                    this.select(*index, window, cx)
+                                })),
+                        ),
+                    )
                     .child(
                         Button::new("new-terminal")
                             .ghost()
                             .xsmall()
+                            .flex_shrink_0()
                             .icon(IconName::Plus)
                             .accessibility_label("New terminal")
                             .tooltip("New terminal")
@@ -123,73 +173,16 @@ impl Render for TerminalDock {
                     ),
             )
             .child(
-                h_flex()
+                div()
                     .flex_1()
                     .min_h_0()
-                    .items_stretch()
-                    .child(
-                        v_flex()
-                            .id("terminal-list")
-                            .test_support()
-                            .w(px(180.))
-                            .flex_shrink_0()
-                            .overflow_y_scroll()
-                            .border_r_1()
-                            .border_color(cx.theme().border)
-                            .p_1()
-                            .children(self.sessions.iter().enumerate().map(|(index, entry)| {
-                                let session = entry.session.read(cx);
-                                h_flex()
-                                    .gap_1()
-                                    .child(
-                                        Button::new(("select-terminal", session.number))
-                                            .ghost()
-                                            .small()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .label(format!("Terminal {}", session.number))
-                                            .selected(self.active == Some(index))
-                                            .tooltip(
-                                                session
-                                                    .status
-                                                    .clone()
-                                                    .unwrap_or_else(|| "Running".into()),
-                                            )
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.select(index, window, cx)
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new(("close-terminal", session.number))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Close)
-                                            .accessibility_label(format!(
-                                                "Close Terminal {}",
-                                                session.number
-                                            ))
-                                            .tooltip(format!(
-                                                "Close Terminal {} and stop its shell",
-                                                session.number
-                                            ))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.close(index, window, cx)
-                                            })),
-                                    )
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .when_some(self.active, |panel, index| {
-                                panel.child(self.sessions[index].session.clone())
-                            })
-                            .when(self.active.is_none(), |panel| {
-                                panel.child(Label::new("Use + to open a terminal.").p_2())
-                            }),
-                    ),
+                    .w_full()
+                    .when_some(self.active, |panel, index| {
+                        panel.child(self.sessions[index].session.clone())
+                    })
+                    .when(self.active.is_none(), |panel| {
+                        panel.child(Label::new("Use + to open a terminal.").p_2())
+                    }),
             )
     }
 }
