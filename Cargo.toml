@@ -1,0 +1,11 @@
+[package]
+name = "tiny-editor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui-kit = "0.13.0"
+
+[dev-dependencies]
+gpui-kit = { version = "0.13.0", features = ["test-support"] }
