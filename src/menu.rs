@@ -1,0 +1,51 @@
+#[cfg(not(target_os = "macos"))]
+use gpui_kit::component::{
+    ActiveTheme,
+    button::{Button, ButtonVariants},
+    menu::DropdownMenu,
+};
+use gpui_kit::*;
+
+actions!(tiny_editor, [OpenDirectory, Quit]);
+
+pub(crate) fn init(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-o"
+            } else {
+                "ctrl-o"
+            },
+            OpenDirectory,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-q"
+            } else {
+                "ctrl-q"
+            },
+            Quit,
+            None,
+        ),
+    ]);
+    cx.set_menus([
+        Menu::new("Tiny Editor").items([MenuItem::action("Quit Tiny Editor", Quit)]),
+        Menu::new("File").items([MenuItem::action("Open Directory…", OpenDirectory)]),
+    ]);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
+    div()
+        .p_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            Button::new("file-menu")
+                .ghost()
+                .label("File")
+                .dropdown_menu(|menu, _, _| menu.menu("Open Directory…", Box::new(OpenDirectory))),
+        )
+}

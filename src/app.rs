@@ -1,0 +1,33 @@
+use gpui_kit::*;
+
+use crate::{menu, workspace::Workspace};
+
+pub(crate) fn run() {
+    application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(|cx| {
+            init(cx);
+            menu::init(cx);
+
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1000.), px(700.)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(480.), px(320.))),
+                ..Default::default()
+            };
+
+            let opening = open_window(options, cx, |window, cx| {
+                window.set_window_title("Tiny Editor");
+                cx.new(|cx| Workspace::new(window, cx))
+            });
+            cx.spawn(async move |_| {
+                opening.await.expect("failed to open Tiny Editor window");
+            })
+            .detach();
+            cx.activate(true);
+        });
+}
