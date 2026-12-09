@@ -6,10 +6,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-actions!(tiny_editor, [OpenDirectory, Quit]);
+actions!(tiny_editor, [OpenDirectory, SaveFile, Quit]);
 
 pub(crate) fn init(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
     cx.bind_keys([
         KeyBinding::new(
             if cfg!(target_os = "macos") {
@@ -18,6 +17,15 @@ pub(crate) fn init(cx: &mut App) {
                 "ctrl-o"
             },
             OpenDirectory,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-s"
+            } else {
+                "ctrl-s"
+            },
+            SaveFile,
             None,
         ),
         KeyBinding::new(
@@ -32,7 +40,10 @@ pub(crate) fn init(cx: &mut App) {
     ]);
     cx.set_menus([
         Menu::new("Tiny Editor").items([MenuItem::action("Quit Tiny Editor", Quit)]),
-        Menu::new("File").items([MenuItem::action("Open Directory…", OpenDirectory)]),
+        Menu::new("File").items([
+            MenuItem::action("Open Directory…", OpenDirectory),
+            MenuItem::action("Save", SaveFile),
+        ]),
     ]);
 }
 
@@ -46,6 +57,9 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
             Button::new("file-menu")
                 .ghost()
                 .label("File")
-                .dropdown_menu(|menu, _, _| menu.menu("Open Directory…", Box::new(OpenDirectory))),
+                .dropdown_menu(|menu, _, _| {
+                    menu.menu("Open Directory…", Box::new(OpenDirectory))
+                        .menu("Save", Box::new(SaveFile))
+                }),
         )
 }

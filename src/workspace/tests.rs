@@ -71,3 +71,99 @@ fn open_directory_action_reaches_project_panel(cx: &mut TestAppContext) {
     cx.simulate_path_prompt_response(|_| None);
     cx.run_until_parked();
 }
+
+#[gpui_kit::test]
+fn project_click_opens_editor_and_window_blur_saves_without_losing_conflicts(
+    cx: &mut TestAppContext,
+) {
+    use crate::test_support::TestDirectory;
+    use gpui_kit::{MouseButton, test::TestEventExt};
+    use std::fs;
+
+    let directory = TestDirectory::new();
+    let path = directory.0.join("notes.txt");
+    fs::write(&path, "original").unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        menu::init(cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        window.dispatch_action(Box::new(OpenDirectory), cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(|_| Some(vec![directory.0.clone()]));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let row = window.find_by_label("notes.txt").bounds().center();
+        window.pointer_down(row, MouseButton::Left, cx);
+        window.pointer_up(row, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find_by_label("File contents").visible());
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("saved on window blur", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    cx.deactivate_window();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "saved on window blur");
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("unsaved conflict", cx);
+    });
+    cx.run_until_parked();
+    fs::write(&path, "external edit").unwrap();
+    assert!(!cx.simulate_close());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external edit");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("save-error").visible());
+    });
+    fs::write(&path, "saved on window blur").unwrap();
+    assert!(cx.simulate_close());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "unsaved conflict");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("close-tab", 0usize), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-o"
+            } else {
+                "ctrl-o"
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+}

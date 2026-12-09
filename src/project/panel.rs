@@ -13,6 +13,8 @@ use gpui_kit::{
 
 use super::directory::{ProjectEntry, read_directory};
 
+pub(crate) struct FileSelected(pub PathBuf);
+
 #[derive(Default)]
 pub(crate) struct ProjectPanel {
     directory: Option<PathBuf>,
@@ -20,6 +22,8 @@ pub(crate) struct ProjectPanel {
     error: Option<String>,
     loading: bool,
 }
+
+impl EventEmitter<FileSelected> for ProjectPanel {}
 
 impl ProjectPanel {
     pub(crate) fn open_directory(&mut self, cx: &mut Context<Self>) {
@@ -107,13 +111,21 @@ impl Render for ProjectPanel {
                     .header(header)
                     // shortcut: list immediate entries only; add a tree when folder navigation is needed.
                     .children(self.entries.iter().map(|entry| {
-                        SidebarMenuItem::new(entry.name.to_string_lossy().into_owned()).icon(
-                            if entry.is_directory {
+                        SidebarMenuItem::new(entry.name.to_string_lossy().into_owned())
+                            .icon(if entry.is_directory {
                                 IconName::Folder
                             } else {
                                 IconName::File
-                            },
-                        )
+                            })
+                            .when_some(
+                                self.directory.as_ref().filter(|_| !entry.is_directory),
+                                |item, directory| {
+                                    let path = directory.join(&entry.name);
+                                    item.on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(FileSelected(path.clone()))
+                                    }))
+                                },
+                            )
                     })),
             )
     }

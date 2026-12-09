@@ -1,4 +1,7 @@
-use gpui_kit::*;
+use gpui_kit::{
+    component::{Theme, ThemeMode},
+    *,
+};
 
 use crate::{menu, workspace::Workspace};
 
@@ -8,6 +11,8 @@ pub(crate) fn run() {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx| {
             init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            cx.set_window_appearance(Some(WindowAppearance::Dark));
             menu::init(cx);
 
             let options = WindowOptions {

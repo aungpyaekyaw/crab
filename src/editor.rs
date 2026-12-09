@@ -1,23 +1,187 @@
+use std::path::Path;
+
 use gpui_kit::{
-    component::{label::Label, v_flex},
+    component::{
+        ActiveTheme, IconName, Sizable,
+        button::{Button, ButtonVariants},
+        label::Label,
+        tab::{Tab, TabBar},
+        v_flex,
+    },
+    prelude::FluentBuilder,
     *,
 };
 
-#[derive(IntoElement)]
-pub(crate) struct EditorArea;
+mod document;
+mod file;
 
-impl RenderOnce for EditorArea {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+use document::Document;
+use file::TextFile;
+
+struct OpenTab {
+    document: Entity<Document>,
+    _subscription: Subscription,
+}
+
+#[derive(Default)]
+pub(crate) struct EditorArea {
+    tabs: Vec<OpenTab>,
+    active: Option<usize>,
+    error: Option<String>,
+}
+
+impl EditorArea {
+    pub(crate) fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let result = path.canonicalize().and_then(|path| {
+            if let Some(index) = self
+                .tabs
+                .iter()
+                .position(|tab| tab.document.read(cx).file.path == path)
+            {
+                return Ok(index);
+            }
+            let file = TextFile::open(&path)?;
+            let document = cx.new(|cx| Document::new(file, window, cx));
+            let subscription = cx.observe(&document, |_, _, cx| cx.notify());
+            self.tabs.push(OpenTab {
+                document,
+                _subscription: subscription,
+            });
+            Ok(self.tabs.len() - 1)
+        });
+        match result {
+            Ok(index) => {
+                self.error = None;
+                self.select(index, window, cx);
+            }
+            Err(error) => self.error = Some(format!("Could not open {}: {error}", path.display())),
+        }
+        cx.notify();
+    }
+
+    fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active != Some(index) {
+            self.save_active(cx);
+        }
+        self.active = Some(index);
+        self.tabs[index]
+            .document
+            .update(cx, |document, cx| document.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn save_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.active {
+            self.tabs[index].document.update(cx, |document, cx| {
+                document.save(cx);
+            });
+        }
+    }
+
+    pub(crate) fn save_all(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut failed = None;
+        for (index, tab) in self.tabs.iter().enumerate() {
+            if !tab.document.update(cx, |document, cx| document.save(cx)) {
+                failed.get_or_insert(index);
+            }
+        }
+        if let Some(index) = failed {
+            self.active = Some(index);
+            cx.notify();
+        }
+        failed.is_none()
+    }
+
+    fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tabs[index]
+            .document
+            .update(cx, |document, cx| document.save(cx))
+        {
+            self.active = Some(index);
+            cx.notify();
+            return;
+        }
+        self.tabs.remove(index);
+        self.active = self.active.and_then(|active| {
+            if self.tabs.is_empty() {
+                None
+            } else {
+                Some(if active > index {
+                    active - 1
+                } else {
+                    active.min(self.tabs.len() - 1)
+                })
+            }
+        });
+        if let Some(active) = self.active {
+            self.tabs[active]
+                .document
+                .update(cx, |document, cx| document.focus(window, cx));
+        }
+        cx.notify();
+    }
+}
+
+impl Render for EditorArea {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .id("editor-area")
             .test_support()
             .flex_1()
             .min_w_0()
             .h_full()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .child(Label::new("Tiny Editor").text_2xl())
-            .child(Label::new("A small place to write code."))
+            .when(!self.tabs.is_empty(), |area| {
+                area.child(
+                    TabBar::new("file-tabs")
+                        .selected_index(self.active.unwrap_or(0))
+                        .max_width(px(220.))
+                        .menu(true)
+                        .children(self.tabs.iter().enumerate().map(|(index, tab)| {
+                            let document = tab.document.read(cx);
+                            let name = document
+                                .file
+                                .path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy();
+                            Tab::new()
+                                .label(format!("{name}{}", if document.dirty { " •" } else { "" }))
+                                .aria_label(document.file.path.display().to_string())
+                                .suffix(
+                                    Button::new(("close-tab", index))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Close)
+                                        .tooltip(format!("Close {name}"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close(index, window, cx);
+                                        })),
+                                )
+                        }))
+                        .on_click(
+                            cx.listener(|this, index, window, cx| this.select(*index, window, cx)),
+                        ),
+                )
+            })
+            .when_some(self.error.as_ref(), |area, error| {
+                area.child(
+                    Label::new(error.clone())
+                        .id("open-error")
+                        .p_2()
+                        .text_color(cx.theme().danger),
+                )
+            })
+            .when_some(self.active, |area, index| {
+                area.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.tabs[index].document.clone()),
+                )
+            })
     }
 }
+
+#[cfg(test)]
+mod tests;

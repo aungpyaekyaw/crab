@@ -1,4 +1,4 @@
 mod directory;
 mod panel;
 
-pub(crate) use panel::ProjectPanel;
+pub(crate) use panel::{FileSelected, ProjectPanel};

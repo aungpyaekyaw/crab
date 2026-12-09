@@ -2,6 +2,7 @@
 
 A Rust desktop editor built with [GPUI Kit](https://gpui-kit.com/).
 Open a directory from the File menu to list its entries in the left Project panel.
+The UI uses a dark theme with a tabbed text editor.
 
 ## Run
 
@@ -17,8 +18,20 @@ The fixed left panel lists immediate folders and files, including hidden entries
 with folders first and names sorted alphabetically. The list scrolls when needed.
 On macOS, File is in the system menu bar.
 
-Close the window to quit. Folder expansion, file editing, and automatic refresh
-are not implemented yet; reopen the directory to refresh its listing.
+Click a file in the Project panel to open a tab. Opening it again selects the
+existing tab. Each tab keeps its own text, selection, and undo history. The editor
+supports multiline text, selection, clipboard operations, and undo/redo.
+
+Edits autosave when the editor loses focus, including tab switches and leaving
+the app window. **File → Save** (Cmd+S on macOS, Ctrl+S elsewhere) also saves the
+active file. A dot beside the tab name marks unsaved changes. Closing a tab or
+quitting saves first; save failures keep the affected tab open with an error.
+Saves replace the file atomically and reject detected external changes rather
+than overwriting them. Copy your edits elsewhere before resolving a disk conflict.
+
+Only UTF-8 text files are supported. Local file I/O is synchronous for now, so
+large files or slow disks may briefly pause the UI. Folder expansion and automatic
+directory refresh are not implemented; reopen the directory to refresh its listing.
 
 ## Code structure
 
@@ -26,13 +39,16 @@ are not implemented yet; reopen the directory to refresh its listing.
 - `src/app.rs`: application initialization and window lifecycle.
 - `src/menu.rs`: actions, keyboard shortcuts, and platform menus.
 - `src/workspace.rs`: component composition, focus, and action routing.
-- `src/editor.rs`: editor-area component, currently the welcome screen.
+- `src/editor.rs`: tab management and active-document composition.
+- `src/editor/document.rs`: text editor state, dirty indicators, and save-on-blur handling.
+- `src/editor/file.rs`: text-file validation and atomic saves with conflict checks.
 - `src/project/panel.rs`: project-panel state, directory picker, background loading, and rendering.
 - `src/project/directory.rs`: filesystem reads and entry sorting, independent of the UI.
 
-The project module exposes only `ProjectPanel`; its state and filesystem helpers
-stay internal. Component tests live in `src/project/panel/tests.rs` and
-`src/workspace/tests.rs`.
+The project panel emits file-selection events; the workspace routes them to the
+editor. Each document owns its editing state, while file operations stay separate
+from UI code. Tests live alongside their modules; temporary-file fixtures are in
+`src/test_support.rs`.
 
 ## Check
 
@@ -42,5 +58,5 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Tests check the panel layout at two window sizes and directory selection, listing,
-cancellation, replacement, and read errors.
+Tests cover layout, directory selection, file opening, editing, tabs, blur saves,
+close protection, binary rejection, external changes, and file permissions.

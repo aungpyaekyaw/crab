@@ -3,26 +3,72 @@ use gpui_kit::{
     *,
 };
 
-use crate::{editor::EditorArea, menu::OpenDirectory, project::ProjectPanel};
+use crate::{
+    editor::EditorArea,
+    menu::{OpenDirectory, Quit, SaveFile},
+    project::{FileSelected, ProjectPanel},
+};
 
 pub(crate) struct Workspace {
     focus_handle: FocusHandle,
     project_panel: Entity<ProjectPanel>,
+    editor: Entity<EditorArea>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        let project_panel = cx.new(|_| ProjectPanel::default());
+        let editor = cx.new(|_| EditorArea::default());
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &project_panel,
+                window,
+                |this, _, event: &FileSelected, window, cx| {
+                    this.editor
+                        .update(cx, |editor, cx| editor.open_file(&event.0, window, cx));
+                },
+            ),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.editor.update(cx, |editor, cx| {
+                        editor.save_all(cx);
+                    });
+                }
+            }),
+            cx.on_focus_lost(window, |this, window, cx| {
+                this.focus_handle.focus(window, cx);
+            }),
+        ];
+        let weak_editor = editor.downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            weak_editor
+                .update(cx, |editor, cx| editor.save_all(cx))
+                .unwrap_or(true)
+        });
         Self {
             focus_handle,
-            project_panel: cx.new(|_| ProjectPanel::default()),
+            project_panel,
+            editor,
+            _subscriptions: subscriptions,
         }
     }
 
     fn open_directory(&mut self, _: &OpenDirectory, _: &mut Window, cx: &mut Context<Self>) {
         self.project_panel
             .update(cx, |panel, cx| panel.open_directory(cx));
+    }
+
+    fn save_file(&mut self, _: &SaveFile, _: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| editor.save_active(cx));
+    }
+
+    fn quit(&mut self, _: &Quit, _: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.update(cx, |editor, cx| editor.save_all(cx)) {
+            cx.quit();
+        }
     }
 }
 
@@ -33,6 +79,8 @@ impl Render for Workspace {
             .test_support()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::open_directory))
+            .on_action(cx.listener(Self::save_file))
+            .on_action(cx.listener(Self::quit))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground);
@@ -43,7 +91,7 @@ impl Render for Workspace {
                 .flex_1()
                 .min_h_0()
                 .child(self.project_panel.clone())
-                .child(EditorArea),
+                .child(self.editor.clone()),
         )
     }
 }
