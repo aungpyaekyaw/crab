@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 
 pub(crate) mod changes;
+pub(crate) mod branch;
 mod graph;
 mod history;
 mod merge;

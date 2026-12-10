@@ -12,8 +12,20 @@ compare **HEAD → Index**, and unstaged changes compare **Index → Working tre
 Deleted lines are red and added lines are green. **Close** returns to your editor
 tabs. The file list refreshes every two seconds while visible; use the diff's
 **Refresh** button after external edits. Binary files and submodules display an
-explanation instead of a text diff. Staging and committing still use Git in the terminal.
+explanation instead of a text diff.
 
+The bottom status bar shows the current Git branch, updating after branch changes.
+Detached HEAD shows its short commit ID; folders without Git show “No Git repository”.
+
+Each changed file has a checkbox. Right-click an unstaged file for **Add to stage**
+or **Delete** (with confirmation). Right-click **Unstaged (count)** to stage only
+checked files; the group checkbox selects all. Staged files and their group offer
+**Unstage**, which preserves working files. Checkboxes select bulk actions;
+**Commit** and **Commit & Push** commit **all staged changes** using the message
+field. Unstaged edits are preserved. Push uses the repository's configured upstream;
+if push fails after committing, the local commit is kept and the error is shown.
+Git errors and hook failures keep the commit message for correction. Operations run
+in the background, refresh the change list, and cannot overlap with Codex or merges.
 The bottom **Git Log** tab shows a WebStorm-style commit graph for the opened
 project (or the app's working directory before opening one). **View → Git Log**
 and Cmd+9 on macOS / Alt+9 elsewhere open it. The log includes local and
@@ -124,6 +136,20 @@ their output until closed. Sessions are not restored after quitting the app.
 Click a file in the Project panel to open a tab. Opening it again selects the
 existing tab. Each tab keeps its own text, selection, and undo history. The editor
 supports multiline text, selection, clipboard operations, and undo/redo.
+
+**Edit → Find…** (Cmd+F on macOS, Ctrl+F elsewhere) searches the active file.
+**Edit → Replace…** (Cmd+Option+F / Ctrl+H) adds Replace and Replace All. Each file
+keeps its search state; replacements support Undo and respect read-only mode.
+
+Press **Shift twice** quickly, or choose **Edit → Search Everywhere…**, to open
+the centered project search. It matches file/folder names and paths, including
+hidden and Git-ignored entries. Eight result rows fit at once; scroll or use
+Up/Down for more. Enter or a click opens a file; selecting a folder searches
+inside that folder. Escape closes the popup and restores focus.
+Enter a path such as `/src/test/example.ts:54` to open a matching file at line 54.
+Absolute paths within the project and matching subpaths are supported; lines
+beyond the end of a file go to its last line. Searches match names and paths,
+not file contents. Symbolic-link directories are listed but not traversed.
 
 The code editor uses bundled **JetBrains Mono** (14 px, 1.2 line height) and the
 WebStorm **Dark** palette: orange keywords, green strings, teal numbers, blue

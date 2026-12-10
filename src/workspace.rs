@@ -15,13 +15,18 @@ use crate::{
     editor_log::{EditorLog, LogPanel},
     git::{
         GitLog, MergeRequest, RepositoryChanged,
-        changes::{ChangeView, CloseDiff, CommitPanel, DiffRequested},
+        branch::BranchBar,
+        changes::{
+            ChangeView, CloseDiff, CommitPanel, DiffRequested, OperationFinished,
+            OperationRequested,
+        },
     },
     menu::{
-        FormatDocument, NewWindow, OpenDirectory, Quit, SaveFile, ShowCodex, ShowCommitPanel,
-        ShowEditorLog, ShowGitLog, ShowSettings,
+        FindInFile, FormatDocument, NewWindow, OpenDirectory, Quit, ReplaceInFile, SaveFile,
+        SearchProject, ShowCodex, ShowCommitPanel, ShowEditorLog, ShowGitLog, ShowSettings,
     },
     project::{DirectoryOpened, FileSelected, ProjectPanel},
+    search::{DoubleShift, OpenResult, ProjectSearch},
     terminal::TerminalDock,
 };
 
@@ -34,12 +39,15 @@ pub(crate) struct Workspace {
     bottom_tab: usize,
     editor_log: Entity<LogPanel>,
     commit_panel: Entity<CommitPanel>,
+    branch_bar: Entity<BranchBar>,
     change_view: Entity<ChangeView>,
     commit_visible: bool,
     diff_visible: bool,
     codex: Entity<CodexPanel>,
     codex_visible: bool,
     project_root: Option<std::path::PathBuf>,
+    double_shift: DoubleShift,
+    _search_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,7 +60,8 @@ impl Workspace {
         let terminal = cx.new(|_| TerminalDock::new());
         let git_log = cx.new(GitLog::new);
         let editor_log = cx.new(LogPanel::new);
-        let commit_panel = cx.new(|_| CommitPanel::new());
+        let commit_panel = cx.new(|cx| CommitPanel::new(window, cx));
+        let branch_bar = cx.new(|_| BranchBar::new());
         let change_view = cx.new(ChangeView::new);
         let codex = cx.new(|cx| CodexPanel::new(window, cx));
         let subscriptions = vec![
@@ -65,7 +74,7 @@ impl Workspace {
             cx.subscribe_in(&codex,window,|this,panel,event: &PanelEvent,window,cx|{
                 match event {
                     PanelEvent::Send => {
-                        if this.git_log.read(cx).merge_busy(cx) { panel.update(cx,|panel,cx|panel.fail("Wait for the Git operation to finish.",cx)); }
+                        if this.git_log.read(cx).merge_busy(cx) || this.commit_panel.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for the Git operation to finish.",cx)); }
                         else if this.editor.update(cx,|editor,cx|editor.save_all(cx)) { panel.update(cx,|panel,cx|panel.send(window,cx)); }
                         else { panel.update(cx,|panel,cx|panel.fail("Save failed. Resolve unsaved files before asking Codex to work.",cx)); }
                     }
@@ -95,6 +104,32 @@ impl Workspace {
                     cx.notify();
                 },
             ),
+            cx.subscribe_in(&commit_panel, window, |this, panel, request: &OperationRequested, window, cx| {
+                if this.codex.read(cx).busy() || this.git_log.read(cx).merge_busy(cx) || panel.read(cx).busy() {
+                    panel.update(cx, |panel, cx| panel.fail("Wait for the current Codex or Git operation to finish.", cx));
+                    return;
+                }
+                if !this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
+                    panel.update(cx, |panel, cx| panel.fail("Save failed. Resolve unsaved files before changing Git.", cx));
+                    return;
+                }
+                this.editor.update(cx, |editor, cx| editor.set_agent_lock(Some(request.root.clone()), cx));
+                panel.update(cx, |panel, cx| panel.run(request.clone(), window, cx));
+            }),
+            cx.subscribe_in(&commit_panel, window, |this, _, event: &OperationFinished, window, cx| {
+                this.editor.update(cx, |editor, cx| {
+                    if let Some(path) = &event.deleted { editor.forget_deleted_file(path, cx); }
+                    editor.set_agent_lock(None, cx);
+                    editor.reload_clean_files(&event.root, window, cx);
+                });
+                this.project_panel.update(cx, |panel, cx| panel.refresh_after_merge(&event.root, cx));
+                if let Some(root) = this.project_root.clone() {
+                    this.git_log.update(cx, |log, cx| log.set_directory(root.clone(), cx));
+                    this.branch_bar.update(cx, |bar, cx| bar.set_directory(root, cx));
+                }
+                if this.diff_visible { this.change_view.update(cx, |view, cx| view.refresh(cx)); }
+                cx.notify();
+            }),
             cx.subscribe(&change_view, |this, _, _: &CloseDiff, cx| {
                 this.diff_visible = false;
                 cx.notify();
@@ -103,8 +138,8 @@ impl Workspace {
                 &git_log,
                 window,
                 |this, log, request: &MergeRequest, window, cx| {
-                    if this.codex.read(cx).busy() {
-                        log.update(cx,|log,cx|log.merge_error("Stop Codex before merging branches.",cx));
+                    if this.codex.read(cx).busy() || this.commit_panel.read(cx).busy() {
+                        log.update(cx,|log,cx|log.merge_error("Wait for Codex and Git operations before merging branches.",cx));
                         return;
                     }
                     if this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
@@ -139,9 +174,10 @@ impl Workspace {
             cx.subscribe_in(&project_panel, window, |this, _, event: &DirectoryOpened, window, cx| {
                 this.diff_visible = false;
                 this.project_root=Some(event.0.clone());
+                this.branch_bar.update(cx, |bar, cx| bar.set_directory(event.0.clone(), cx));
                 this.codex.update(cx,|panel,cx|panel.set_directory(event.0.clone(),cx));
                 this.commit_panel
-                    .update(cx, |panel, cx| panel.set_directory(event.0.clone(), cx));
+                    .update(cx, |panel, cx| panel.set_directory(event.0.clone(), window, cx));
                 this.terminal
                     .update(cx, |terminal, cx| terminal.set_directory(event.0.clone(), window, cx));
                 cx.notify();
@@ -166,6 +202,7 @@ impl Workspace {
                     }
                 }
                 if !window.is_window_active() {
+                    this.double_shift.reset();
                     this.editor.update(cx, |editor, cx| {
                         editor.save_all(cx);
                     });
@@ -177,7 +214,14 @@ impl Workspace {
         ];
         let weak_editor = editor.downgrade();
         let weak_log = git_log.downgrade();
+        let weak_commit = commit_panel.downgrade();
         window.on_window_should_close(cx, move |_, cx| {
+            if weak_commit
+                .upgrade()
+                .is_some_and(|panel| panel.read(cx).busy())
+            {
+                return false;
+            }
             if weak_log
                 .upgrade()
                 .is_some_and(|log| log.read(cx).merge_busy(cx))
@@ -197,17 +241,66 @@ impl Workspace {
             bottom_tab: 0,
             editor_log,
             commit_panel,
+            branch_bar,
             change_view,
             commit_visible: false,
             diff_visible: false,
             codex,
             codex_visible: false,
             project_root: None,
+            double_shift: DoubleShift::default(),
+            _search_subscription: None,
             _subscriptions: subscriptions,
         }
     }
 
+    fn search_project(&mut self, _: &SearchProject, window: &mut Window, cx: &mut Context<Self>) {
+        self.double_shift.reset();
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(root) = self
+            .project_root
+            .as_ref()
+            .and_then(|root| root.canonicalize().ok())
+        else {
+            window.push_notification(
+                Notification::info("Open a project directory to search."),
+                cx,
+            );
+            return;
+        };
+        let search = cx.new(|cx| ProjectSearch::new(root, window, cx));
+        self._search_subscription = Some(cx.subscribe_in(
+            &search,
+            window,
+            |this, _, result: &OpenResult, window, cx| {
+                if this
+                    .project_root
+                    .as_ref()
+                    .and_then(|root| root.canonicalize().ok())
+                    .as_ref()
+                    == Some(&result.root)
+                {
+                    window.close_dialog(cx);
+                    this.diff_visible = false;
+                    this.editor.update(cx, |editor, cx| {
+                        editor.open_file_at(&result.path, result.line, window, cx)
+                    });
+                    cx.notify();
+                }
+            },
+        ));
+        ProjectSearch::open(&search, window, cx);
+    }
+
     fn open_directory(&mut self, _: &OpenDirectory, _: &mut Window, cx: &mut Context<Self>) {
+        if self.commit_panel.read(cx).busy() {
+            self.commit_panel.update(cx, |panel, cx| {
+                panel.fail("Wait for the Git operation before changing projects.", cx)
+            });
+            return;
+        }
         if self.codex.read(cx).busy() {
             self.codex_visible = true;
             self.codex.update(cx, |panel, cx| {
@@ -226,6 +319,7 @@ impl Workspace {
 
     fn quit(&mut self, _: &Quit, _: &mut Window, cx: &mut Context<Self>) {
         if !self.git_log.read(cx).merge_busy(cx)
+            && !self.commit_panel.read(cx).busy()
             && self.editor.update(cx, |editor, cx| editor.save_all(cx))
         {
             self.codex.update(cx, |panel, cx| panel.disconnect(cx));
@@ -253,6 +347,34 @@ impl Render for Workspace {
             .id("workspace")
             .test_support()
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::search_project))
+            .on_action(cx.listener(|this, _: &FindInFile, window, cx| {
+                this.diff_visible = false;
+                this.editor
+                    .update(cx, |editor, cx| editor.find(false, window, cx));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ReplaceInFile, window, cx| {
+                this.diff_visible = false;
+                this.editor
+                    .update(cx, |editor, cx| editor.find(true, window, cx));
+                cx.notify();
+            }))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| {
+                if event.keystroke.key != "shift" {
+                    this.double_shift.reset();
+                }
+            }))
+            .on_modifiers_changed(
+                cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                    if this
+                        .double_shift
+                        .update(event.modifiers, std::time::Instant::now())
+                    {
+                        this.search_project(&SearchProject, window, cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(Self::open_directory))
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| {
                 if let Err(error) = crate::app::new_instance(this.project_root.as_deref()) {
@@ -446,7 +568,7 @@ impl Render for Workspace {
                             .child(self.codex.clone()),
                     ),
             ),
-        )
+        ).child(self.branch_bar.clone())
     }
 }
 

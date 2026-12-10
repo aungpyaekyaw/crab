@@ -41,6 +41,7 @@ impl Document {
     pub(super) fn new(file: TextFile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
             EditorState::new(window, cx)
+                .searchable(true)
                 .language(super::appearance::language(&file.path))
                 .default_value(file.text.clone())
                 .line_number(true)

@@ -33,6 +33,38 @@ pub(crate) struct EditorArea {
 }
 
 impl EditorArea {
+    pub(crate) fn find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.active {
+            self.tabs[index].document.update(cx, |document, cx| {
+                document.focus(window, cx);
+                document
+                    .input
+                    .update(cx, |input, cx| input.open_search(replace, cx));
+            });
+        }
+    }
+
+    pub(crate) fn open_file_at(
+        &mut self,
+        path: &Path,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open_file(path, window, cx)
+            && let (Some(index), Some(line)) = (self.active, line)
+        {
+            let input = self.tabs[index].document.read(cx).input.clone();
+            input.update(cx, |input, cx| {
+                let last_line = input.value().bytes().filter(|byte| *byte == b'\n').count() as u32;
+                input.set_cursor_position(
+                    lsp_types::Position::new(line.saturating_sub(1).min(last_line), 0),
+                    window,
+                    cx,
+                );
+            });
+        }
+    }
     pub(crate) fn set_agent_lock(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         self.locked_root = root;
         for tab in &self.tabs {
@@ -81,7 +113,12 @@ impl EditorArea {
                 .update(cx, |document, cx| document.format(window, cx));
         }
     }
-    pub(crate) fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_file(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let result = path.canonicalize().and_then(|path| {
             if let Some(index) = self
                 .tabs
@@ -99,6 +136,7 @@ impl EditorArea {
             });
             Ok(self.tabs.len() - 1)
         });
+        let opened = result.is_ok();
         match result {
             Ok(index) => {
                 let locked = self.locked_root.as_ref().is_some_and(|root| {
@@ -127,6 +165,7 @@ impl EditorArea {
             ),
         }
         cx.notify();
+        opened
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -192,6 +231,23 @@ impl EditorArea {
                 cx.notify();
             });
         }
+    }
+
+    pub(crate) fn forget_deleted_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let active = self
+            .active
+            .and_then(|index| self.tabs.get(index))
+            .map(|tab| tab.document.entity_id());
+        self.tabs
+            .retain(|tab| tab.document.read(cx).file.path != path);
+        self.active = active
+            .and_then(|id| {
+                self.tabs
+                    .iter()
+                    .position(|tab| tab.document.entity_id() == id)
+            })
+            .or_else(|| (!self.tabs.is_empty()).then_some(0));
+        cx.notify();
     }
 
     fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

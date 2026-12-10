@@ -1,0 +1,104 @@
+use super::history::git;
+use gpui_kit::{
+    component::{ActiveTheme, h_flex, label::Label},
+    *,
+};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub(crate) struct BranchBar {
+    label: String,
+    _poll: Option<Task<()>>,
+}
+
+fn branch(directory: &Path) -> String {
+    if git(directory, &["rev-parse", "--git-dir"]).is_err() {
+        return "No Git repository".into();
+    }
+    if let Ok(name) = git(directory, &["symbolic-ref", "--quiet", "--short", "HEAD"]) {
+        return String::from_utf8_lossy(&name).trim().into();
+    }
+    git(directory, &["rev-parse", "--short", "HEAD"])
+        .map(|hash| format!("Detached · {}", String::from_utf8_lossy(&hash).trim()))
+        .unwrap_or_else(|_| "Branch unavailable".into())
+}
+
+impl BranchBar {
+    pub fn new() -> Self {
+        Self {
+            label: "No project selected".into(),
+            _poll: None,
+        }
+    }
+    pub fn set_directory(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
+        self.label = "Reading branch…".into();
+        self._poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let directory = directory.clone();
+                let label = cx
+                    .background_executor()
+                    .spawn(async move { branch(&directory) })
+                    .await;
+                if this
+                    .update(cx, |this, cx| {
+                        if this.label != label {
+                            this.label = label;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+        }));
+        cx.notify();
+    }
+}
+
+impl Render for BranchBar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .id("status-bar")
+            .test_support()
+            .h(px(24.))
+            .w_full()
+            .flex_shrink_0()
+            .px_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().tokens.sidebar)
+            .child(
+                Label::new(self.label.clone())
+                    .id("current-branch")
+                    .text_xs()
+                    .truncate(),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::branch;
+    use crate::{git::tests::git, test_support::TestDirectory};
+    #[test]
+    fn shows_unborn_nested_detached_and_non_repository_states() {
+        let directory = TestDirectory::new();
+        assert_eq!(branch(&directory.0), "No Git repository");
+        git(
+            &directory,
+            &["init", "--initial-branch=main", "--template="],
+        );
+        assert_eq!(branch(&directory.0), "main");
+        git(&directory, &["commit", "--allow-empty", "-m", "First"]);
+        std::fs::create_dir(directory.0.join("nested")).unwrap();
+        assert_eq!(branch(&directory.0.join("nested")), "main");
+        git(&directory, &["checkout", "--detach"]);
+        assert!(branch(&directory.0).starts_with("Detached · "));
+        git(&directory, &["checkout", "-b", "feature"]);
+        assert_eq!(branch(&directory.0), "feature");
+    }
+}

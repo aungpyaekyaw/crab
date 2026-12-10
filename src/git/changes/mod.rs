@@ -1,25 +1,37 @@
 use gpui_kit::{
     component::{
-        ActiveTheme, Sizable,
+        ActiveTheme, Disableable, Sizable, WindowExt,
         button::{Button, ButtonVariants},
+        checkbox::Checkbox,
+        dialog::DialogButtonProps,
         h_flex,
+        input::{InputEvent, Textarea, TextareaState},
         label::Label,
+        menu::{ContextMenuExt, PopupMenuItem},
         scroll::{ScrollableElement, Scrollbar, ScrollbarMode},
         v_flex,
     },
     prelude::FluentBuilder,
     *,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{collections::HashSet, path::PathBuf, time::Duration};
 mod data;
+mod operations;
 mod view;
 use data::Change;
 pub(crate) use data::{DiffRequested, Group};
 pub(crate) use data::{Status, read_tree_status};
+pub(crate) use operations::{Operation, OperationFinished, OperationRequested};
 pub(crate) use view::{ChangeView, CloseDiff};
 
 pub(crate) struct CommitPanel {
     directory: Option<PathBuf>,
+    checked: HashSet<(Group, String)>,
+    message: Entity<TextareaState>,
+    busy: bool,
+    notice: Option<String>,
+    _operation: Option<Task<()>>,
+    _message_subscription: Subscription,
     status: Option<Status>,
     loading: bool,
     error: Option<String>,
@@ -29,11 +41,25 @@ pub(crate) struct CommitPanel {
     scroll: ScrollHandle,
 }
 impl EventEmitter<DiffRequested> for CommitPanel {}
+impl EventEmitter<OperationRequested> for CommitPanel {}
+impl EventEmitter<OperationFinished> for CommitPanel {}
 
 impl CommitPanel {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let message = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Commit message")
+                .rows(3)
+        });
+        let subscription = cx.subscribe(&message, |_, _, _: &InputEvent, cx| cx.notify());
         Self {
-            directory: std::env::current_dir().ok(),
+            directory: None,
+            checked: HashSet::new(),
+            message,
+            busy: false,
+            notice: None,
+            _operation: None,
+            _message_subscription: subscription,
             status: None,
             loading: false,
             error: None,
@@ -43,7 +69,17 @@ impl CommitPanel {
             scroll: ScrollHandle::new(),
         }
     }
-    pub(crate) fn set_directory(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn set_directory(
+        &mut self,
+        directory: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.checked.clear();
+        self.notice = None;
+        self.error = None;
+        self.message
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self._load = None;
         self.loading = false;
         self.directory = Some(directory);
@@ -67,7 +103,7 @@ impl CommitPanel {
         }));
     }
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.loading || self.busy {
             return;
         }
         let Some(directory) = self.directory.clone() else {
@@ -83,8 +119,13 @@ impl CommitPanel {
                 this.loading = false;
                 match result {
                     Ok(status) => {
+                        this.checked.retain(|(group, path)| {
+                            status
+                                .changes
+                                .iter()
+                                .any(|change| change.group == *group && change.path == *path)
+                        });
                         this.status = Some(status);
-                        this.error = None;
                     }
                     Err(error) => {
                         this.status = None;
@@ -96,6 +137,123 @@ impl CommitPanel {
         }));
         cx.notify();
     }
+    pub(crate) fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub(crate) fn fail(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.error = Some(message.into());
+        cx.notify();
+    }
+
+    fn can_commit(&self, cx: &App) -> bool {
+        !self.busy
+            && !self.message.read(cx).value().trim().is_empty()
+            && self.status.as_ref().is_some_and(|status| {
+                status
+                    .changes
+                    .iter()
+                    .any(|change| change.group == Group::Staged)
+                    && !status.changes.iter().any(|change| change.conflict)
+            })
+    }
+
+    fn request_commit(&mut self, push: bool, cx: &mut Context<Self>) {
+        if self.can_commit(cx) {
+            self.request(
+                Operation::Commit {
+                    message: self.message.read(cx).value().to_string(),
+                    push,
+                },
+                cx,
+            );
+        }
+    }
+
+    fn request(&mut self, operation: Operation, cx: &mut Context<Self>) {
+        if !self.busy
+            && let Some(status) = &self.status
+        {
+            cx.emit(OperationRequested {
+                root: status.root.clone(),
+                operation,
+            });
+        }
+    }
+
+    fn confirm_delete(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let panel = cx.entity().downgrade();
+        let root = self.status.as_ref().map(|status| status.root.clone());
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let panel = panel.clone();
+            let change = change.clone();
+            let root = root.clone();
+            dialog
+                .title("Delete file?")
+                .description(format!(
+                    "Delete {} from disk? Uncommitted contents will be lost.",
+                    change.path
+                ))
+                .confirm()
+                .button_props(DialogButtonProps::default().ok_text("Delete"))
+                .on_ok(move |_, _, cx| {
+                    let _ = panel.update(cx, |this, cx| {
+                        if this.status.as_ref().map(|status| &status.root) == root.as_ref() {
+                            this.request(Operation::Delete(change.clone()), cx);
+                        }
+                    });
+                    true
+                })
+        });
+    }
+
+    pub(crate) fn run(
+        &mut self,
+        request: OperationRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        self._load = None;
+        self.loading = false;
+        self.busy = true;
+        self.error = None;
+        self.notice = Some("Working…".into());
+        self._operation = Some(cx.spawn_in(window, async move |this, cx| {
+            let root = request.root.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { operations::run(&request.root, request.operation) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                this.notice = None;
+                let mut deleted = None;
+                match result {
+                    Ok(outcome) => {
+                        if outcome.committed {
+                            this.message
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                        this.notice = Some(outcome.message);
+                        this.error = outcome.push_error;
+                        deleted = outcome.deleted;
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                cx.emit(OperationFinished { root, deleted });
+                this.refresh(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn group(&self, group: Group, cx: &Context<Self>) -> impl IntoElement {
         let changes: Vec<_> = self
             .status
@@ -104,14 +262,69 @@ impl CommitPanel {
             .flat_map(|status| &status.changes)
             .filter(|change| change.group == group)
             .collect();
+        let checked: Vec<_> = changes
+            .iter()
+            .filter(|change| self.checked.contains(&(group, change.path.clone())))
+            .map(|change| (*change).clone())
+            .collect();
+        let all_checked = !changes.is_empty() && checked.len() == changes.len();
+        let some_checked = !checked.is_empty();
+        let group_changes: Vec<_> = changes.iter().map(|change| (*change).clone()).collect();
+        let panel = cx.entity().downgrade();
+        let busy = self.busy;
         v_flex()
             .id(group.name())
             .gap_1()
             .child(
-                Label::new(format!("{} ({})", group.name(), changes.len()))
-                    .text_sm()
+                h_flex()
+                    .id("change-group-header")
+                    .test_support()
                     .px_2()
-                    .py_1(),
+                    .py_1()
+                    .gap_2()
+                    .child(
+                        Checkbox::new("check-group")
+                            .aria_label(format!("Select all {} files", group.name()))
+                            .checked(all_checked)
+                            .indeterminate(some_checked && !all_checked)
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, checked, _, cx| {
+                                for change in &group_changes {
+                                    let key = (group, change.path.clone());
+                                    if *checked {
+                                        this.checked.insert(key);
+                                    } else {
+                                        this.checked.remove(&key);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(Label::new(format!("{} ({})", group.name(), changes.len())).text_sm())
+                    .context_menu(move |menu, _, _| {
+                        let panel = panel.clone();
+                        let checked = checked.clone();
+                        menu.item(
+                            PopupMenuItem::new(if group == Group::Unstaged {
+                                "Add to stage"
+                            } else {
+                                "Unstage"
+                            })
+                            .disabled(busy || checked.is_empty())
+                            .on_click(move |_, _, cx| {
+                                let _ = panel.update(cx, |this, cx| {
+                                    this.request(
+                                        if group == Group::Unstaged {
+                                            Operation::Stage(checked.clone())
+                                        } else {
+                                            Operation::Unstage(checked.clone())
+                                        },
+                                        cx,
+                                    )
+                                });
+                            }),
+                        )
+                    }),
             )
             .when(changes.is_empty(), |view| {
                 view.child(
@@ -130,6 +343,9 @@ impl CommitPanel {
                     Group::Staged => rgb(0x6ea8fe),
                     Group::Unstaged => rgb(0xef7d95),
                 };
+                let check_path = change.path.clone();
+                let menu_change = change.clone();
+                let panel = cx.entity().downgrade();
                 h_flex()
                     .id(("change-file", index))
                     .test_support()
@@ -150,6 +366,22 @@ impl CommitPanel {
                         cx.notify();
                     }))
                     .child(
+                        Checkbox::new(("check-file", index))
+                            .aria_label(format!("Select {}: {}", group.name(), change.path))
+                            .checked(self.checked.contains(&(group, change.path.clone())))
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, checked, _, cx| {
+                                cx.stop_propagation();
+                                let key = (group, check_path.clone());
+                                if *checked {
+                                    this.checked.insert(key);
+                                } else {
+                                    this.checked.remove(&key);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                         Label::new(change.status.to_string())
                             .text_xs()
                             .text_color(color)
@@ -162,6 +394,44 @@ impl CommitPanel {
                             .text_color(color)
                             .whitespace_nowrap(),
                     )
+                    .context_menu(move |menu, _, _| {
+                        let stage_panel = panel.clone();
+                        let change = menu_change.clone();
+                        let menu = menu.item(
+                            PopupMenuItem::new(if group == Group::Unstaged {
+                                "Add to stage"
+                            } else {
+                                "Unstage"
+                            })
+                            .disabled(busy)
+                            .on_click(move |_, _, cx| {
+                                let _ = stage_panel.update(cx, |this, cx| {
+                                    this.request(
+                                        if group == Group::Unstaged {
+                                            Operation::Stage(vec![change.clone()])
+                                        } else {
+                                            Operation::Unstage(vec![change.clone()])
+                                        },
+                                        cx,
+                                    )
+                                });
+                            }),
+                        );
+                        if group == Group::Staged {
+                            return menu;
+                        }
+                        let panel = panel.clone();
+                        let change = menu_change.clone();
+                        menu.item(
+                            PopupMenuItem::new("Delete")
+                                .disabled(busy || change.status == 'D')
+                                .on_click(move |_, window, cx| {
+                                    let _ = panel.update(cx, |this, cx| {
+                                        this.confirm_delete(change.clone(), window, cx)
+                                    });
+                                }),
+                        )
+                    })
             }))
     }
 }
@@ -182,7 +452,7 @@ impl Render for CommitPanel {
                         None,
                     )
                     .width
-                    + px(64.)
+                    + px(88.)
             })
             .fold(px(0.), Pixels::max);
         v_flex()
@@ -202,6 +472,7 @@ impl Render for CommitPanel {
                             .ghost()
                             .xsmall()
                             .label("Refresh")
+                            .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),
             )
@@ -212,6 +483,14 @@ impl Render for CommitPanel {
                         .p_2()
                         .text_sm()
                         .text_color(cx.theme().danger),
+                )
+            })
+            .when_some(self.notice.as_ref(), |view, notice| {
+                view.child(
+                    Label::new(notice.clone())
+                        .id("commit-notice")
+                        .p_2()
+                        .text_xs(),
                 )
             })
             .when(self.loading && self.status.is_none(), |view| {
@@ -243,6 +522,49 @@ impl Render for CommitPanel {
                                 .mode(ScrollbarMode::Always)
                                 .viewport_from_layout(),
                         ),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .p_2()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Textarea::new(&self.message)
+                            .aria_label("Commit message")
+                            .disabled(self.busy),
+                    )
+                    .child(
+                        Label::new("Commits all staged changes")
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(
+                                Button::new("commit-changes")
+                                    .small()
+                                    .label("Commit")
+                                    .disabled(!self.can_commit(cx))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.request_commit(false, cx)
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                Button::new("commit-push")
+                                    .small()
+                                    .label("Commit & Push")
+                                    .disabled(!self.can_commit(cx))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.request_commit(true, cx)),
+                                    ),
+                            ),
                     ),
             )
     }

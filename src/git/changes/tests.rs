@@ -21,8 +21,8 @@ fn commit_panel_scrolls_full_paths_horizontally(cx: &mut TestAppContext) {
         "src/a-very-long-directory-name/a-very-long-component-file-name-with-unicode-한글.tsx";
     cx.update(gpui_kit::init);
     let handle = cx.open_window(size(px(240.), px(500.)), |window, cx| {
-        let panel = cx.new(|_| {
-            let mut panel = CommitPanel::new();
+        let panel = cx.new(|cx| {
+            let mut panel = CommitPanel::new(window, cx);
             panel.status = Some(data::Status {
                 root: std::env::temp_dir(),
                 changes: vec![data::Change {
@@ -71,8 +71,10 @@ fn panel_opens_correct_split_diff_and_refreshes_files(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let handle = cx.open_window(size(px(1000.), px(500.)), |window, cx| {
         let review = cx.new(|cx| {
-            let panel = cx.new(|_| CommitPanel::new());
-            panel.update(cx, |panel, cx| panel.set_directory(directory.0.clone(), cx));
+            let panel = cx.new(|cx| CommitPanel::new(window, cx));
+            panel.update(cx, |panel, cx| {
+                panel.set_directory(directory.0.clone(), window, cx)
+            });
             let diff = cx.new(ChangeView::new);
             let subscription = cx.subscribe(
                 &panel,
@@ -132,4 +134,140 @@ fn panel_opens_correct_split_diff_and_refreshes_files(cx: &mut TestAppContext) {
         assert!(window.find_by_label("Unstaged: new.txt").visible());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn checkboxes_bulk_stage_commit_and_delete_confirmation_work(cx: &mut TestAppContext) {
+    use super::OperationRequested;
+    use crate::git::tests::git;
+    use gpui_kit::component::WindowExt;
+    let directory = data::tests::repository();
+    git(&directory, &["config", "user.name", "Test"]);
+    git(&directory, &["config", "user.email", "test@example.test"]);
+    git(&directory, &["config", "commit.gpgsign", "false"]);
+    git(&directory, &["config", "core.hooksPath", ""]);
+    std::fs::write(directory.0.join("new.txt"), "new file").unwrap();
+    cx.update(gpui_kit::init);
+    let mut view = None;
+    let mut subscription = None;
+    let handle = cx.open_window(size(px(320.), px(600.)), |window, cx| {
+        let panel = cx.new(|cx| CommitPanel::new(window, cx));
+        subscription = Some(panel.update(cx, |_, cx| {
+            cx.subscribe_in(
+                &cx.entity(),
+                window,
+                |this, _, event: &OperationRequested, window, cx| {
+                    this.run(event.clone(), window, cx)
+                },
+            )
+        }));
+        panel.update(cx, |panel, cx| {
+            panel.set_directory(directory.0.clone(), window, cx)
+        });
+        view = Some(panel.clone());
+        Root::new(panel, window, cx)
+    });
+    let panel = view.unwrap();
+    VisualTestContext::from_window(handle.into(), cx).simulate_accessibility_activation();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.within("Unstaged").click(("check-file", 1usize), cx);
+        assert_eq!(panel.read(cx).checked.len(), 1);
+        assert!(
+            panel.read(cx).selected.is_none(),
+            "Checking must not open a diff"
+        );
+        window.render_frame(cx);
+        window
+            .within("Unstaged")
+            .right_click("change-group-header", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(0usize).label(),
+            Some("Add to stage")
+        );
+        window.within("popup-menu").click(0usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(git(&directory, &["diff", "--cached", "--name-only"]).contains("new.txt"));
+    assert_eq!(
+        git(&directory, &["show", ":file.txt"]),
+        "same\nstaged\nend\n"
+    );
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.message.update(cx, |input, cx| {
+                input.set_value("From the panel", window, cx)
+            })
+        });
+        window.render_frame(cx);
+        window.click("commit-changes", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        git(&directory, &["log", "-1", "--format=%s"]).trim(),
+        "From the panel"
+    );
+    assert!(panel.read_with(cx, |panel, cx| panel.message.read(cx).value().is_empty()));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within("Unstaged")
+            .right_click(("change-file", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(1usize).label(),
+            Some("Delete")
+        );
+        window.within("popup-menu").click(1usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        assert!(directory.0.join("file.txt").exists());
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(directory.0.join("file.txt").exists());
+    cx.update_window(handle.into(), |_, window, cx| {
+        let change = panel.read(cx).status.as_ref().unwrap().changes[0].clone();
+        panel.update(cx, |panel, cx| panel.confirm_delete(change, window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!directory.0.join("file.txt").exists());
+    for width in [160., 240.] {
+        cx.simulate_window_resize(handle.into(), size(px(width), px(600.)));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let button = window.find("commit-push").bounds();
+            assert!(
+                button.right() <= px(width),
+                "Commit buttons must fit the sidebar"
+            );
+            assert!(button.bottom() <= px(600.));
+        })
+        .unwrap();
+    }
+    drop(subscription);
 }

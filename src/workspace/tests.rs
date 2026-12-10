@@ -8,6 +8,162 @@ use gpui_kit::{
 };
 
 #[gpui_kit::test]
+fn double_shift_search_scrolls_opens_a_path_and_escape_closes_it(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, component::WindowExt, test::TestEventExt};
+    use std::{fs, time::Duration};
+    cx.executor().allow_parking();
+    let directory = crate::test_support::TestDirectory::new();
+    fs::create_dir_all(directory.0.join("src/test")).unwrap();
+    let example = directory.0.join("src/test/example.ts");
+    fs::write(
+        &example,
+        (1..=60)
+            .map(|line| format!("// line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    for i in 0..12 {
+        fs::write(directory.0.join(format!("item-{i:02}.txt")), "sample").unwrap();
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        menu::init(cx);
+    });
+    let mut workspace = None;
+    let handle = cx.open_window(size(px(1000.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        view.update(cx, |workspace, _| {
+            workspace.project_root = Some(directory.0.clone())
+        });
+        workspace = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let workspace = workspace.unwrap();
+    let double_shift = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        for _ in 0..2 {
+            window.change_modifiers(
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+            window.change_modifiers(Modifiers::default(), cx);
+        }
+    };
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        double_shift(window, cx);
+    })
+    .unwrap();
+    let wait_for_results = |cx: &mut TestAppContext| {
+        for _ in 0..200 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            let ready = cx
+                .update_window(handle.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    window
+                        .try_find("project-search-status")
+                        .and_then(|row| row.value().map(|value| value.contains("results")))
+                        .unwrap_or(false)
+                })
+                .unwrap();
+            if ready {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let status = cx
+            .update_window(handle.into(), |_, window, cx| {
+                (
+                    window.has_active_dialog(cx),
+                    window
+                        .try_find("project-search-status")
+                        .and_then(|row| row.value().map(str::to_owned)),
+                )
+            })
+            .unwrap();
+        panic!("Search did not produce results: {status:?}");
+    };
+    wait_for_results(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let list = window.find("project-search-list").bounds();
+        assert_eq!(list.size.height, px(8. * 48.));
+        let popup = window.find("project-search").bounds();
+        assert!((popup.center().x - px(500.)).abs() < px(2.));
+        for _ in 0..10 {
+            window.press("down", cx);
+        }
+        window.render_frame(cx);
+        assert!(window.find(("project-search-result", 10usize)).visible());
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("/src/test/example.ts:54", cx);
+    })
+    .unwrap();
+    wait_for_results(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let status = window.find("project-search-status");
+        assert!(
+            status.value().unwrap().starts_with("1 results"),
+            "{:?}",
+            status.value()
+        );
+        assert_eq!(
+            window.find_by_label("Search project").value(),
+            Some("/src/test/example.ts:54")
+        );
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!window.has_active_dialog(cx));
+        assert!(
+            workspace
+                .read(cx)
+                .editor
+                .read(cx)
+                .codex_context(cx)
+                .unwrap()
+                .contains("src/test/example.ts")
+        );
+        double_shift(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!window.has_active_dialog(cx));
+        assert!(window.try_find("project-search").is_none());
+        window.dispatch_action(Box::new(crate::menu::ReplaceInFile), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("replace-all").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn project_and_commit_share_a_draggable_sidebar(cx: &mut TestAppContext) {
     use gpui_kit::{MouseButton, point, test::TestEventExt};
     cx.update(gpui_kit::init);
@@ -51,7 +207,8 @@ fn codex_sidebar_fits_and_can_be_hidden(cx: &mut TestAppContext) {
             let panel = window.find("codex-panel").bounds();
             assert!(panel.left() >= px(0.));
             assert_eq!(panel.right(), viewport.width);
-            assert_eq!(panel.bottom(), viewport.height);
+            assert_eq!(panel.bottom(), window.find("status-bar").bounds().top());
+            assert_eq!(window.find("status-bar").bounds().bottom(), viewport.height);
             assert!(window.find("codex-send").bounds().bottom() <= viewport.height);
             assert!(window.find("editor-area").bounds().right() <= panel.left());
         })
@@ -135,7 +292,10 @@ fn workspace_fills_the_window_after_resize(cx: &mut TestAppContext) {
             assert!(terminal.size.height >= px(120.));
             assert!(panel.size.height >= px(100.));
             assert!(terminal.top() >= editor.bottom());
-            assert_eq!(terminal.bottom(), workspace.bounds().bottom());
+            let status = window.find("status-bar").bounds();
+            assert_eq!(terminal.bottom(), status.top());
+            assert_eq!(status.bottom(), workspace.bounds().bottom());
+            assert_eq!(status.size.height, px(24.));
             assert_eq!(terminal.size.width, viewport.width);
         })
         .unwrap();

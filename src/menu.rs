@@ -18,12 +18,33 @@ actions!(
         ShowCommitPanel,
         ShowSettings,
         ShowCodex,
-        FormatDocument
+        FormatDocument,
+        FindInFile,
+        ReplaceInFile,
+        SearchProject
     ]
 );
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-f"
+            } else {
+                "ctrl-f"
+            },
+            FindInFile,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-alt-f"
+            } else {
+                "ctrl-h"
+            },
+            ReplaceInFile,
+            None,
+        ),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-shift-n"
@@ -115,6 +136,12 @@ pub(crate) fn init(cx: &mut App) {
             MenuItem::action("Save", SaveFile),
             MenuItem::action("Format Document", FormatDocument),
         ]),
+        Menu::new("Edit").items([
+            MenuItem::action("Find…", FindInFile),
+            MenuItem::action("Replace…", ReplaceInFile),
+            MenuItem::separator(),
+            MenuItem::action("Search Everywhere…", SearchProject),
+        ]),
         Menu::new("View").items([
             MenuItem::action("Git Log", ShowGitLog),
             MenuItem::action("Editor Log", ShowEditorLog),
@@ -150,6 +177,16 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
                         .menu("Open Project", Box::new(OpenDirectory))
                         .menu("Save", Box::new(SaveFile))
                         .menu("Format Document", Box::new(FormatDocument))
+                }),
+        )
+        .child(
+            Button::new("edit-menu")
+                .ghost()
+                .label("Edit")
+                .dropdown_menu(|menu, _, _| {
+                    menu.menu("Find…", Box::new(FindInFile))
+                        .menu("Replace…", Box::new(ReplaceInFile))
+                        .menu("Search Everywhere…", Box::new(SearchProject))
                 }),
         )
         .child(

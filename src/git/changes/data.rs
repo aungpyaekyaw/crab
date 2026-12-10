@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Group {
     Staged,
     Unstaged,
@@ -127,7 +127,7 @@ fn parse_status(output: &[u8]) -> Result<Vec<Change>, String> {
     Ok(changes)
 }
 
-fn validate_path(path: &str) -> Result<(), String> {
+pub(super) fn validate_path(path: &str) -> Result<(), String> {
     if path.is_empty()
         || !Path::new(path)
             .components()

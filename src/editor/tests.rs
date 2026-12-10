@@ -8,6 +8,142 @@ use gpui_kit::{
 use std::fs;
 
 #[gpui_kit::test]
+fn find_replace_is_per_file_undoable_and_respects_readonly(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let first = directory.0.join("first.txt");
+    let second = directory.0.join("second.txt");
+    fs::write(&first, "hello hello").unwrap();
+    fs::write(&second, "second file").unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_file(&first, window, cx);
+            editor.find(true, window, cx);
+            let input = editor.tabs[0].document.read(cx).input.clone();
+            input.update(cx, |input, cx| {
+                assert!(input.search_session().open);
+                assert!(input.search_session().replace_mode);
+                input.set_search_query("hello", false, cx);
+                assert_eq!(input.replace_all_search_matches("bye", window, cx), 2);
+                assert_eq!(input.value().as_ref(), "bye bye");
+                input.close_search(cx);
+                input.focus(window, cx);
+            });
+        });
+        window.render_frame(cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-z"
+            } else {
+                "ctrl-z"
+            },
+            cx,
+        );
+        assert!(
+            editor
+                .read(cx)
+                .codex_context(cx)
+                .unwrap()
+                .ends_with("hello hello")
+        );
+        editor.update(cx, |editor, cx| {
+            editor.open_file(&second, window, cx);
+            assert!(
+                !editor.tabs[1]
+                    .document
+                    .read(cx)
+                    .input
+                    .read(cx)
+                    .search_session()
+                    .open
+            );
+            assert_eq!(
+                editor.tabs[0]
+                    .document
+                    .read(cx)
+                    .input
+                    .read(cx)
+                    .search_session()
+                    .query,
+                "hello"
+            );
+            editor.set_agent_lock(Some(directory.0.canonicalize().unwrap()), cx);
+            editor.find(true, window, cx);
+            editor.tabs[1]
+                .document
+                .read(cx)
+                .input
+                .clone()
+                .update(cx, |input, cx| {
+                    assert!(input.search_session().open);
+                    assert!(!input.search_session().replace_mode);
+                    input.set_search_query("second", false, cx);
+                    assert_eq!(input.replace_all_search_matches("blocked", window, cx), 0);
+                });
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn opening_a_search_result_jumps_to_a_one_based_line_and_clamps_to_eof(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let path = directory.0.join("example.ts");
+    fs::write(
+        &path,
+        (1..=60)
+            .map(|line| format!("// line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.simulate_window_resize(
+        handle.into(),
+        gpui_kit::size(gpui_kit::px(800.), gpui_kit::px(500.)),
+    );
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_file_at(&path, Some(54), window, cx)
+        });
+        window.render_frame(cx);
+        let input = editor.read(cx).tabs[0].document.read(cx).input.clone();
+        assert!(
+            input.read(cx).scroll_offset().y < gpui_kit::px(0.),
+            "bounds {:?}, line height {:?}, cursor {:?}",
+            input.read(cx).text_bounds(),
+            input.read(cx).line_height(),
+            input.read(cx).cursor_position()
+        );
+        editor.update(cx, |editor, cx| {
+            editor.open_file_at(&path, Some(54), window, cx);
+            let input = editor.tabs[0].document.read(cx).input.clone();
+            assert_eq!(input.read(cx).cursor_position().line, 53);
+            editor.open_file_at(&path, Some(999), window, cx);
+            assert_eq!(editor.tabs.len(), 1);
+            assert_eq!(input.read(cx).cursor_position().line, 59);
+            editor.open_file_at(&directory.0.join("missing.ts"), Some(1), window, cx);
+            assert_eq!(input.read(cx).cursor_position().line, 59);
+        })
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn agent_lock_blocks_edits_and_reloads_changes(cx: &mut TestAppContext) {
     let directory = TestDirectory::new();
     let root = directory.0.canonicalize().unwrap();
