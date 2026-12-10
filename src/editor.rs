@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 mod appearance;
+mod diagnostics;
 mod document;
 pub(crate) mod file;
 
@@ -215,6 +216,7 @@ impl EditorArea {
                 match TextFile::open(&document.file.path) {
                     Ok(file) => {
                         if file.text != document.file.text {
+                            document.diagnostic_markers.clear(cx);
                             document.input.update(cx, |input, cx| {
                                 input.set_value(file.text.clone(), window, cx)
                             });

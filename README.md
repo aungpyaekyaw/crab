@@ -279,7 +279,9 @@ This first integration does not include rename, go-to-definition, or ESLint quic
 ### Codex
 
 Open a project, then **View → Codex** (Cmd+Shift+I on macOS, Ctrl+Shift+I elsewhere).
-Click **Connect** to start the locally installed `codex app-server` over stdio.
+Opening the panel automatically connects to the locally installed `codex app-server`
+over stdio. Reopening it refreshes account and model information while keeping the
+conversation; running tasks are left alone. **Connect** retries a failed connection.
 Existing Codex CLI authentication is reused; **Sign in** opens Codex's browser
 sign-in flow. **Settings → Codex** configures the executable, default model, and
 read-only workspace mode. If a GUI launch cannot find `codex`, enter its absolute
@@ -294,6 +296,7 @@ Send a task to stream replies, command output, and file changes in the sidebar.
 Replies render as selectable Markdown, and new or resumed chats request low
 response verbosity. Progress, plans, commands, and file changes appear as compact
 rows; expand a row to inspect its output. Approvals and errors remain visible.
+**Attach file** opens a file picker for a text file, even without an editor tab open.
 **Attach selection / file** includes the selected text, or the active file if
 nothing is selected (up to 64 KB). Codex also has project-directory context.
 The model menu uses models returned by App Server. **History** lists this editor's

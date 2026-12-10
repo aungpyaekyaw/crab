@@ -149,6 +149,7 @@ impl Render for CodexPanel {
                     })))))
             )
             .child(h_flex().gap_2().flex_wrap()
+                .child(Button::new("codex-attach-file").small().label("Attach file").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.attach_file(window,cx))))
                 .child(Button::new("codex-attach").small().label("Attach selection / file").disabled(busy).on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Attach))))
                 .child(Button::new("codex-latest").ghost().small().label("Latest").on_click(cx.listener(|this,_,_,cx|{this.scroll.scroll_to_bottom();cx.notify();})))
                 .when(!self.conversation.diff.is_empty(),|view|view.child(Button::new("codex-review").small().label("Review changes").on_click(cx.listener(|this,_,_,cx|cx.emit(PanelEvent::Review(this.conversation.diff.clone())))))))

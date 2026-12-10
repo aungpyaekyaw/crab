@@ -58,7 +58,7 @@ fn transport_fails_pending_requests_when_server_exits() {
 
 #[cfg(unix)]
 #[gpui_kit::test]
-fn sidebar_streams_requests_approval_and_interrupts(cx: &mut TestAppContext) {
+fn sidebar_opens_refreshes_attaches_streams_and_interrupts(cx: &mut TestAppContext) {
     use crate::settings::Settings;
     use gpui_kit::{base::Root, test::TestWindowExt};
     cx.executor().allow_parking();
@@ -80,7 +80,10 @@ fn sidebar_streams_requests_approval_and_interrupts(cx: &mut TestAppContext) {
     let panel = panel.unwrap();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("codex-connect", cx);
+        panel.update(cx, |panel, cx| {
+            panel.opened(window, cx);
+            panel.opened(window, cx);
+        });
     })
     .unwrap();
     let wait = |cx: &mut TestAppContext, predicate: fn(&CodexPanel) -> bool| {
@@ -94,6 +97,50 @@ fn sidebar_streams_requests_approval_and_interrupts(cx: &mut TestAppContext) {
         cx.update(|cx| panic!("Timed out: {:?}", panel.read(cx).error));
     };
     wait(cx, |p| p.client.is_some());
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.conversation.thread = Some("thread".into());
+            panel.account.clear();
+            panel.models.clear();
+            panel.opened(window, cx);
+        });
+    })
+    .unwrap();
+    wait(cx, |p| !p.busy());
+    cx.update(|cx| {
+        let panel = panel.read(cx);
+        assert_eq!(panel.account, "apiKey");
+        assert_eq!(panel.models[0].0, "test");
+        assert_eq!(panel.conversation.thread.as_deref(), Some("thread"));
+    });
+    let attachment = root.path().join("context.txt");
+    std::fs::write(&attachment, "Attached context").unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("codex-attach-file", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.files && !options.directories && !options.multiple);
+        Some(vec![attachment.clone()])
+    });
+    wait(cx, |p| !p.busy());
+    let context = format!("File: {}\nAttached context", attachment.display());
+    cx.update(|cx| assert_eq!(panel.read(cx).attachment.as_deref(), Some(context.as_str())));
+    // Cancelling or choosing an invalid file keeps the previous attachment.
+    for choice in [None, Some(root.path().join("missing.txt"))] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("codex-attach-file", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_path_prompt_response(|_| choice.map(|path| vec![path]));
+        wait(cx, |p| !p.busy());
+        cx.update(|cx| assert_eq!(panel.read(cx).attachment.as_deref(), Some(context.as_str())));
+    }
     for interrupt in [false, true] {
         cx.update_window(handle.into(), |_, window, cx| {
             panel.update(cx, |panel, cx| {
@@ -109,6 +156,21 @@ fn sidebar_streams_requests_approval_and_interrupts(cx: &mut TestAppContext) {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(panel.read(cx).conversation.rows[1].text, "Checking…");
+            if !interrupt {
+                assert_eq!(
+                    panel.read(cx).conversation.rows[0].text,
+                    format!("Test\n\nEditor context:\n{context}")
+                );
+                assert!(panel.read(cx).attachment.is_none());
+            }
+            panel.update(cx, |panel, cx| {
+                panel.opened(window, cx);
+                assert!(
+                    !panel.working,
+                    "Opening during a turn must not start a refresh"
+                );
+                assert!(panel.conversation.running);
+            });
             if interrupt {
                 window.click("codex-stop", cx);
             } else {

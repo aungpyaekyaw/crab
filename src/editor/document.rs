@@ -1,6 +1,6 @@
 use gpui_kit::{
     component::{
-        input::{Editor, EditorState, GutterStyle, InputEvent},
+        input::{Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecorationCollection},
         v_flex,
     },
     *,
@@ -18,6 +18,7 @@ pub(super) struct Document {
     pub(super) input: Entity<EditorState>,
     pub(super) dirty: bool,
     pub(super) error: Option<String>,
+    pub(super) diagnostic_markers: OverviewRulerDecorationCollection,
     _subscription: Subscription,
     _settings: Subscription,
     services: Option<Arc<DocumentServices>>,
@@ -46,8 +47,12 @@ impl Document {
                 .default_value(file.text.clone())
                 .line_number(true)
         });
+        let diagnostic_markers = input.update(cx, |input, cx| {
+            input.create_overview_ruler_decorations_collection(Vec::new(), cx)
+        });
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => {
+                this.diagnostic_markers.clear(cx);
                 this.dirty = this.input.read(cx).value().as_ref() != this.file.text;
                 if let Some(services) = &this.services {
                     services.update(&this.input.read(cx).value(), false);
@@ -67,6 +72,7 @@ impl Document {
             input,
             dirty: false,
             error: None,
+            diagnostic_markers,
             _subscription: subscription,
             _settings: settings,
             services: None,
@@ -81,6 +87,7 @@ impl Document {
         self._service_poll = None;
         self._format = None;
         self.services = None;
+        self.diagnostic_markers.clear(cx);
         self.input.update(cx, |input, cx| {
             *input.lsp_mut() = Default::default();
             input.dismiss_lsp_overlays(cx);
@@ -117,28 +124,7 @@ impl Document {
                             crate::editor_log::record(error, cx);
                         }
                         if this.input.read(cx).value().as_ref() == text {
-                            this.input.update(cx, |input, cx| {
-                                if let Some(set) = input.diagnostics_mut() {
-                                    set.clear();
-                                    for diagnostic in diagnostics {
-                                        if let Ok(range) =
-                                            language_services::editor_range(&text, diagnostic.range)
-                                        {
-                                            set.push(
-                                                gpui_kit::component::highlighter::Diagnostic::new(
-                                                    range.start..range.end,
-                                                    diagnostic.message,
-                                                )
-                                                .with_source(diagnostic.source.unwrap_or_default())
-                                                .with_severity(diagnostic.severity.unwrap_or(
-                                                    lsp_types::DiagnosticSeverity::INFORMATION,
-                                                )),
-                                            );
-                                        }
-                                    }
-                                }
-                                cx.notify();
-                            });
+                            this.apply_diagnostics(&text, diagnostics, cx);
                         }
                         cx.notify();
                     })
@@ -237,21 +223,26 @@ impl Document {
 
 impl Render for Document {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().min_h_0().child(
-            Editor::new(&self.input)
-                .aria_label("File contents")
-                .font_family("JetBrains Mono")
-                .text_size(px(14.))
-                .line_height(relative(1.2))
-                .text_color(rgb(0xbcbec4))
-                .gutter_style(
-                    GutterStyle::default()
-                        .with_line_number_color(rgb(0x4b5059).into())
-                        .with_active_line_number_color(rgb(0xa1a3ab).into()),
-                )
-                .bordered(false)
-                .flex_1()
-                .min_h_0(),
-        )
+        v_flex()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .child(
+                Editor::new(&self.input)
+                    .aria_label("File contents")
+                    .font_family("JetBrains Mono")
+                    .text_size(px(14.))
+                    .line_height(relative(1.2))
+                    .text_color(rgb(0xbcbec4))
+                    .gutter_style(
+                        GutterStyle::default()
+                            .with_line_number_color(rgb(0x4b5059).into())
+                            .with_active_line_number_color(rgb(0xa1a3ab).into()),
+                    )
+                    .bordered(false)
+                    .flex_1()
+                    .min_h_0(),
+            )
+            .child(super::diagnostics::empty_squiggles(self.input.clone()))
     }
 }

@@ -9,6 +9,8 @@
     "editor.active_line_number": "#A1A3AB",
     "editor.gutter.background": "#1E1F22",
     "editor.invisible": "#6F737A",
+    "error": "#F75464",
+    "warning": "#E2AE6D",
     "syntax": {
       "attribute": { "color": "#BABABA" },
       "boolean": { "color": "#CF8E6D" },

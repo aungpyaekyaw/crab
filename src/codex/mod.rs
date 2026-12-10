@@ -1,3 +1,4 @@
+mod attachment;
 mod client;
 mod state;
 #[cfg(test)]
@@ -80,6 +81,40 @@ impl CodexPanel {
     pub fn busy(&self) -> bool {
         self.conversation.running || self.working
     }
+    pub fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() || self.root.is_none() {
+            return;
+        }
+        if self.client.is_none() {
+            self.connect(window, cx);
+        } else {
+            self.request(
+                "account/read",
+                json!({"refreshToken":false}),
+                window,
+                cx,
+                |this, result, window, cx| {
+                    match result {
+                        Ok(value) => this.set_account(&value),
+                        Err(e) => {
+                            this.error = Some(e.to_string());
+                            return;
+                        }
+                    }
+                    this.request(
+                        "model/list",
+                        json!({"limit":100}),
+                        window,
+                        cx,
+                        |this, result, _, _| match result {
+                            Ok(value) => this.set_models(&value),
+                            Err(e) => this.error = Some(e.to_string()),
+                        },
+                    );
+                },
+            );
+        }
+    }
     pub fn set_directory(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if self.root.as_ref() == Some(&root) {
             return;
@@ -103,6 +138,47 @@ impl CodexPanel {
             }
             Err(e) => self.error = Some(e),
         }
+        cx.notify();
+    }
+    fn attach_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Attach file to Codex".into()),
+        });
+        self.working = true;
+        self._operation = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = async {
+                let paths = picker
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
+                let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
+                    return Ok(None);
+                };
+                cx.background_executor()
+                    .spawn(async move {
+                        attachment::read(&path)
+                            .map(Some)
+                            .map_err(|e| format!("Could not attach {}: {e}", path.display()))
+                    })
+                    .await
+            }
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.working = false;
+                match result {
+                    Ok(Some(text)) => this.attach(Ok(text), cx),
+                    Ok(None) => {}
+                    Err(error) => this.fail(error, cx),
+                }
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
     pub(crate) fn disconnect(&mut self, cx: &mut Context<Self>) {
@@ -160,19 +236,7 @@ impl CodexPanel {
                             }
                         }
                         match models {
-                            Ok(value) => {
-                                this.models = value["data"]
-                                    .as_array()
-                                    .into_iter()
-                                    .flatten()
-                                    .filter_map(|m| {
-                                        Some((
-                                            m["model"].as_str()?.into(),
-                                            m["displayName"].as_str().unwrap_or("Model").into(),
-                                        ))
-                                    })
-                                    .collect()
-                            }
+                            Ok(value) => this.set_models(&value),
                             Err(e) => this.error = Some(e.to_string()),
                         }
                         this._events = Some(cx.spawn_in(window, async move |this, cx| {
@@ -197,6 +261,19 @@ impl CodexPanel {
             });
         }));
         cx.notify();
+    }
+    fn set_models(&mut self, value: &Value) {
+        self.models = value["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                Some((
+                    m["model"].as_str()?.into(),
+                    m["displayName"].as_str().unwrap_or("Model").into(),
+                ))
+            })
+            .collect();
     }
     fn set_account(&mut self, value: &Value) {
         let account = &value["account"];

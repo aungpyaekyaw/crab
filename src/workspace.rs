@@ -175,7 +175,10 @@ impl Workspace {
                 this.diff_visible = false;
                 this.project_root=Some(event.0.clone());
                 this.branch_bar.update(cx, |bar, cx| bar.set_directory(event.0.clone(), cx));
-                this.codex.update(cx,|panel,cx|panel.set_directory(event.0.clone(),cx));
+                this.codex.update(cx,|panel,cx|{
+                    panel.set_directory(event.0.clone(),cx);
+                    if this.codex_visible { panel.opened(window,cx); }
+                });
                 this.commit_panel
                     .update(cx, |panel, cx| panel.set_directory(event.0.clone(), window, cx));
                 this.terminal
@@ -392,8 +395,11 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(Self::show_commit_panel))
-            .on_action(cx.listener(|this, _: &ShowCodex, _, cx| {
+            .on_action(cx.listener(|this, _: &ShowCodex, window, cx| {
                 this.codex_visible = !this.codex_visible;
+                if this.codex_visible {
+                    this.codex.update(cx, |panel, cx| panel.opened(window, cx));
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
