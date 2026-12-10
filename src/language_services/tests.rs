@@ -1,6 +1,83 @@
 use super::*;
 
 #[test]
+fn selected_typescript_runtime_uses_the_correct_server() {
+    let root = tempfile::tempdir().unwrap();
+    let sdk = root.path().join("typescript");
+    std::fs::create_dir_all(sdk.join("lib")).unwrap();
+    std::fs::write(sdk.join("lib/tsserver.js"), "").unwrap();
+    let config = Config {
+        typescript_sdk: sdk.display().to_string(),
+        ..Default::default()
+    };
+    std::fs::write(
+        sdk.join("package.json"),
+        r#"{"name":"typescript","version":"5.9.0"}"#,
+    )
+    .unwrap();
+    let command = command(root.path(), Service::TypeScript, &config).unwrap();
+    assert_eq!(command.get_program(), "typescript-language-server");
+    // The runtime is sent in initialize.options.tsserver.path, not an unsupported CLI flag.
+    assert!(command.get_args().next().is_none());
+    std::fs::write(
+        sdk.join("package.json"),
+        r#"{"name":"typescript","version":"7.0.0"}"#,
+    )
+    .unwrap();
+    let native = super::command(root.path(), Service::TypeScript, &config).unwrap();
+    assert_eq!(native.get_program(), "node");
+    assert_eq!(
+        native.get_args().collect::<Vec<_>>(),
+        vec![
+            sdk.join("bin/tsc").as_os_str(),
+            std::ffi::OsStr::new("--lsp")
+        ]
+    );
+}
+
+#[test]
+#[ignore = "requires TypeScript in target/lsp-demo/node_modules; writes only to a temporary directory"]
+fn real_selected_typescript_runtime() {
+    let root = tempfile::tempdir().unwrap();
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/lsp-demo");
+    let config = Config {
+        typescript_sdk: demo.join("node_modules/typescript").display().to_string(),
+        typescript: crate::settings::Tool {
+            command: demo
+                .join("node_modules/typescript-language-server/lib/cli.mjs")
+                .display()
+                .to_string(),
+            enabled: true,
+        },
+        ..Default::default()
+    };
+    smol::block_on(async {
+        let server = client::Client::start(
+            command(root.path(), Service::TypeScript, &config).unwrap(),
+            root.path(),
+            Service::TypeScript,
+            &config.typescript_sdk,
+        )
+        .await
+        .unwrap();
+        let path = root.path().join("runtime.ts");
+        let uri = uri(&path).unwrap();
+        server.notify("textDocument/didOpen", json!({"textDocument":{"uri":uri,"languageId":"typescript","version":1,"text":"const user = { name: 'Ada' };\nuser.na"}})).await.unwrap();
+        let result = server
+            .request(
+                "textDocument/completion",
+                json!({"textDocument":{"uri":uri},"position":{"line":1,"character":7}}),
+            )
+            .await
+            .unwrap();
+        assert!(
+            result.to_string().contains("\"label\":\"name\""),
+            "{result}"
+        );
+    });
+}
+
+#[test]
 fn lsp_frames_use_byte_lengths_and_reject_bad_headers() {
     smol::block_on(async {
         let body = serde_json::to_vec(&json!({"text":"한글😀"})).unwrap();
@@ -42,6 +119,7 @@ fn document(root: &Path, path: &Path, service: Service, text: &str) -> DocumentS
             service,
             config: Config::default(),
             client: smol::lock::Mutex::new(None),
+            reported_error: Mutex::new(None),
         })],
         snapshot: Mutex::new(Snapshot {
             text: text.into(),
@@ -227,5 +305,31 @@ fn real_typescript_tailwind_eslint_and_prettier() {
         .await
         .unwrap();
         assert_eq!(formatted, "const item = { name: \"Ada\", count: 1 };\n");
+    });
+}
+
+#[test]
+fn service_failures_are_reported_once_across_shared_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("example.ts");
+    let mut first = document(root.path(), &path, Service::TypeScript, "const a = 1;");
+    let server = Arc::get_mut(&mut first.servers[0]).unwrap();
+    server.config.typescript.command = root.path().join("missing-server").display().to_string();
+    let mut second = document(root.path(), &path, Service::TypeScript, "const b = 2;");
+    second.servers = first.servers.clone();
+    smol::block_on(async {
+        let (_, diagnostics, errors) = first.poll().await;
+        assert!(diagnostics.is_empty());
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].source, "TypeScript");
+        assert_eq!(errors[0].path, root.path());
+        assert!(errors[0].message.contains("Could not start TypeScript"));
+        assert!(first.poll().await.2.is_empty());
+        assert!(second.poll().await.2.is_empty());
+        *first.servers[0].client.lock().await = Some(Err("server exited unexpectedly".into()));
+        assert_eq!(
+            second.poll().await.2[0].message,
+            "server exited unexpectedly"
+        );
     });
 }

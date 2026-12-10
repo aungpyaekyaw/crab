@@ -139,7 +139,7 @@ fn shell_command() -> PtyCommand {
     if cfg!(windows) {
         PtyCommand::new(std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into()))
     } else {
-        PtyCommand::user_shell().arg("-i")
+        PtyCommand::user_shell().arg("-li")
     }
 }
 

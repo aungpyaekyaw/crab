@@ -150,7 +150,7 @@ impl Render for ProjectPanel {
             .id("project-panel")
             .test_support()
             .h_full()
-            .w(px(240.))
+            .w_full()
             .flex_shrink_0()
             .bg(cx.theme().tokens.sidebar)
             .text_color(cx.theme().sidebar_foreground)

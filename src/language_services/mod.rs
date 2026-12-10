@@ -32,18 +32,44 @@ struct Server {
     service: Service,
     config: Config,
     client: smol::lock::Mutex<Option<std::result::Result<client::Client, String>>>,
+    reported_error: Mutex<Option<String>>,
 }
 impl Server {
     async fn client(&self) -> Result<client::Client> {
         let mut slot = self.client.lock().await;
         if slot.is_none() {
             let result = match command(&self.root, self.service, &self.config) {
-                Ok(command) => client::Client::start(command, &self.root, self.service).await,
+                Ok(command) => {
+                    client::Client::start(
+                        command,
+                        &self.root,
+                        self.service,
+                        &self.config.typescript_sdk,
+                    )
+                    .await
+                }
                 Err(error) => Err(error),
             };
             *slot = Some(result.map_err(|error| format!("{error:#}")));
         }
         slot.as_ref().unwrap().clone().map_err(anyhow::Error::msg)
+    }
+    fn take_error(&self) -> Option<crate::editor_log::Entry> {
+        let slot = self.client.try_lock()?;
+        let error = match slot.as_ref()? {
+            Ok(client) => client.error(),
+            Err(error) => Some(error.clone()),
+        };
+        let mut previous = self.reported_error.lock().unwrap();
+        if *previous == error {
+            return None;
+        }
+        *previous = error.clone();
+        error.map(|message| crate::editor_log::Entry {
+            source: self.service.name(),
+            path: self.root.clone(),
+            message,
+        })
     }
     fn status(&self) -> String {
         match self.client.try_lock().as_deref().and_then(Option::as_ref) {
@@ -90,6 +116,7 @@ impl DocumentServices {
                             service,
                             config: config.clone(),
                             client: smol::lock::Mutex::new(None),
+                            reported_error: Mutex::new(None),
                         })
                     });
                 pool.servers.insert(key, Arc::downgrade(&server));
@@ -152,7 +179,13 @@ impl DocumentServices {
         }
         (snapshot, clients)
     }
-    pub async fn poll(&self) -> (String, Vec<lsp_types::Diagnostic>, String) {
+    pub async fn poll(
+        &self,
+    ) -> (
+        String,
+        Vec<lsp_types::Diagnostic>,
+        Vec<crate::editor_log::Entry>,
+    ) {
         let (snapshot, clients) = self.sync().await;
         let mut diagnostics = Vec::new();
         for (service, client) in clients {
@@ -174,13 +207,12 @@ impl DocumentServices {
                 }
             }
         }
-        let status = self
+        let errors = self
             .servers
             .iter()
-            .map(|server| format!("{}: {}", server.service.name(), server.status()))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        (snapshot.text, diagnostics, status)
+            .filter_map(|server| server.take_error())
+            .collect();
+        (snapshot.text, diagnostics, errors)
     }
 }
 impl Drop for DocumentServices {
@@ -241,8 +273,36 @@ pub(crate) fn project_root(path: &Path) -> PathBuf {
 fn command(root: &Path, service: Service, config: &Config) -> Result<Command> {
     let configured = config.tool(service).command.trim();
     let mut script = None;
+    let mut tsserver = None;
+    if service == Service::TypeScript && !config.typescript_sdk.trim().is_empty() {
+        let package = Path::new(config.typescript_sdk.trim());
+        let manifest: Value =
+            serde_json::from_str(&std::fs::read_to_string(package.join("package.json"))?)?;
+        anyhow::ensure!(
+            manifest["name"] == "typescript",
+            "Choose a TypeScript package directory in Settings."
+        );
+        let major = manifest["version"]
+            .as_str()
+            .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
+            .unwrap_or(0);
+        if major >= 7 {
+            let mut command = Command::new(&config.node);
+            command
+                .arg(package.join("bin/tsc"))
+                .arg("--lsp")
+                .current_dir(root);
+            return Ok(command);
+        }
+        let path = package.join("lib/tsserver.js");
+        anyhow::ensure!(
+            path.is_file(),
+            "The selected TypeScript package has no lib/tsserver.js"
+        );
+        tsserver = Some(path);
+    }
     if configured.is_empty() {
-        if service == Service::TypeScript {
+        if service == Service::TypeScript && tsserver.is_none() {
             for directory in root.ancestors() {
                 let package = directory.join("node_modules/typescript");
                 if let Ok(text) = std::fs::read_to_string(package.join("package.json")) {
@@ -277,7 +337,11 @@ fn command(root: &Path, service: Service, config: &Config) -> Result<Command> {
             }
         }
     } else if matches!(
-        Path::new(configured).extension().and_then(|s| s.to_str()),
+        root.join(configured)
+            .canonicalize()
+            .unwrap_or_else(|_| root.join(configured))
+            .extension()
+            .and_then(|s| s.to_str()),
         Some("js" | "mjs" | "cjs")
     ) {
         script = Some(root.join(configured));
@@ -294,6 +358,17 @@ fn command(root: &Path, service: Service, config: &Config) -> Result<Command> {
         })
     };
     command.current_dir(root);
+    if Path::new(&config.node).is_absolute()
+        && let Some(bin) = Path::new(&config.node).parent()
+    {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        command.env(
+            "PATH",
+            std::env::join_paths(
+                std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path)),
+            )?,
+        );
+    }
     if service == Service::TypeScript
         && matches!(
             Path::new(configured).file_name().and_then(|p| p.to_str()),

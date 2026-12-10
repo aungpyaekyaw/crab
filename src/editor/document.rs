@@ -1,11 +1,8 @@
 use gpui_kit::{
     component::{
-        ActiveTheme,
         input::{Editor, EditorState, GutterStyle, InputEvent},
-        label::Label,
         v_flex,
     },
-    prelude::FluentBuilder,
     *,
 };
 
@@ -24,10 +21,8 @@ pub(super) struct Document {
     _subscription: Subscription,
     _settings: Subscription,
     services: Option<Arc<DocumentServices>>,
-    service_status: String,
     _service_poll: Option<Task<()>>,
     _format: Option<Task<()>>,
-    format_error: Option<String>,
 }
 
 impl Document {
@@ -74,10 +69,8 @@ impl Document {
             _subscription: subscription,
             _settings: settings,
             services: None,
-            service_status: String::new(),
             _service_poll: None,
             _format: None,
-            format_error: None,
         };
         document.connect_services(window, cx);
         document
@@ -87,7 +80,6 @@ impl Document {
         self._service_poll = None;
         self._format = None;
         self.services = None;
-        self.service_status.clear();
         self.input.update(cx, |input, cx| {
             *input.lsp_mut() = Default::default();
             input.dismiss_lsp_overlays(cx);
@@ -114,13 +106,15 @@ impl Document {
                 };
                 services.update(&text, false);
                 let poll = services.clone();
-                let (text, diagnostics, status) = cx
+                let (text, diagnostics, errors) = cx
                     .background_executor()
                     .spawn(async move { poll.poll().await })
                     .await;
                 if this
                     .update(cx, |this, cx| {
-                        this.service_status = status;
+                        for error in errors {
+                            crate::editor_log::record(error, cx);
+                        }
                         if this.input.read(cx).value().as_ref() == text {
                             this.input.update(cx, |input, cx| {
                                 if let Some(set) = input.diagnostics_mut() {
@@ -167,7 +161,6 @@ impl Document {
         let path = self.file.path.clone();
         let before = self.input.read(cx).value().to_string();
         let source = before.clone();
-        self.format_error = None;
         self._format = Some(cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -193,12 +186,26 @@ impl Document {
                 self.dirty = self.input.read(cx).value().as_ref() != self.file.text;
             }
             Ok(_) => {
-                self.format_error =
-                    Some("The document changed while formatting. Run Format Document again.".into())
+                self.log_error(
+                    "Prettier",
+                    "The document changed while formatting. Run Format Document again.".into(),
+                    cx,
+                );
             }
-            Err(error) => self.format_error = Some(format!("{error:#}")),
+            Err(error) => self.log_error("Prettier", format!("{error:#}"), cx),
         }
         cx.notify();
+    }
+
+    pub(super) fn log_error(&self, source: &'static str, message: String, cx: &mut App) {
+        crate::editor_log::record(
+            crate::editor_log::Entry {
+                source,
+                path: self.file.path.clone(),
+                message,
+            },
+            cx,
+        );
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -217,10 +224,9 @@ impl Document {
             }
             Err(error) => {
                 self.dirty = true;
-                self.error = Some(format!(
-                    "Could not save {}: {error}",
-                    self.file.path.display()
-                ));
+                let message = format!("Could not save {}: {error}", self.file.path.display());
+                self.log_error("Save", message.clone(), cx);
+                self.error = Some(message);
             }
         }
         cx.notify();
@@ -229,52 +235,22 @@ impl Document {
 }
 
 impl Render for Document {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .min_h_0()
-            .when_some(self.format_error.as_ref(), |view, error| {
-                view.child(
-                    Label::new(error.clone())
-                        .id("format-error")
-                        .p_2()
-                        .text_sm()
-                        .text_color(cx.theme().danger),
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        v_flex().size_full().min_h_0().child(
+            Editor::new(&self.input)
+                .aria_label("File contents")
+                .font_family("JetBrains Mono")
+                .text_size(px(14.))
+                .line_height(relative(1.2))
+                .text_color(rgb(0xbcbec4))
+                .gutter_style(
+                    GutterStyle::default()
+                        .with_line_number_color(rgb(0x4b5059).into())
+                        .with_active_line_number_color(rgb(0xa1a3ab).into()),
                 )
-            })
-            .when_some(self.error.as_ref(), |view, error| {
-                view.child(
-                    Label::new(error.clone())
-                        .id("save-error")
-                        .p_2()
-                        .text_color(cx.theme().danger),
-                )
-            })
-            .child(
-                Editor::new(&self.input)
-                    .aria_label("File contents")
-                    .font_family("JetBrains Mono")
-                    .text_size(px(14.))
-                    .line_height(relative(1.2))
-                    .text_color(rgb(0xbcbec4))
-                    .gutter_style(
-                        GutterStyle::default()
-                            .with_line_number_color(rgb(0x4b5059).into())
-                            .with_active_line_number_color(rgb(0xa1a3ab).into()),
-                    )
-                    .bordered(false)
-                    .flex_1()
-                    .min_h_0(),
-            )
-            .when(!self.service_status.is_empty(), |view| {
-                view.child(
-                    Label::new(self.service_status.clone())
-                        .id("language-service-status")
-                        .p_1()
-                        .text_xs()
-                        .truncate()
-                        .text_color(cx.theme().muted_foreground),
-                )
-            })
+                .bordered(false)
+                .flex_1()
+                .min_h_0(),
+        )
     }
 }

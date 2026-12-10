@@ -77,22 +77,30 @@ cargo run
 ```
 
 Choose **File → Open Directory…** (Cmd+O on macOS, Ctrl+O elsewhere).
-The fixed left panel shows an expandable file tree, including hidden entries,
+Drag the right edge of the Project/Commit sidebar to resize it. Both panels
+support horizontal scrolling and show full filenames; use the bottom scrollbar
+or a horizontal trackpad gesture. The Project panel shows an expandable file tree, including hidden entries,
 with folders first and names sorted alphabetically. Click a folder to expand or
 collapse it; its children load in the background when first expanded. Empty
 folders and read errors appear inline. Collapse and expand a failed folder to retry.
 Use arrow keys to navigate and expand folders, and Enter to open the selected file.
 The tree scrolls when needed.
 On macOS, File is in the system menu bar.
+**File → New Window** (Cmd+Shift+N on macOS, Ctrl+Shift+N elsewhere) starts an
+independent application instance. Each instance has its own project, tabs, terminals,
+and Codex connection; closing one leaves the others running. On macOS, you can also
+launch another copy with `open -n "target/release/Tiny Editor.app"`. Settings are shared
+on disk; stale settings saves and conflicting file edits are rejected instead of
+silently overwriting another instance's changes.
 
-The bottom dock starts one interactive shell. Click **+** to add a terminal;
+The bottom dock starts its first interactive login shell after you open a project
+directory. Before then, no shell runs and **+** is disabled. Click **+** to add a terminal;
 each session appears as a header tab between **Terminal** and **+**, with its own
 close button. Tabs scroll horizontally when needed and keep their shell and
 output when you switch sessions. Drag the divider above the dock to resize it. Terminals
 support ANSI colors, scrollback, text selection, copy/paste, Tab completion,
 arrow keys, and Ctrl+C. Copy/paste uses Cmd+C/V on macOS and Ctrl+Shift+C/V elsewhere.
-The first shell starts in the app's working directory; terminals created after
-opening a project start in that directory. Existing shells keep their working
+New shells start in the selected project directory. Existing shells keep their working
 directories. The **×** button stops that terminal's shell; exited sessions keep
 their output until closed. Sessions are not restored after quitting the app.
 
@@ -119,7 +127,18 @@ This matches the syntax palette; project-aware semantic coloring is not implemen
 Open **Tiny Editor → Settings…** (Cmd+, on macOS, Ctrl+, elsewhere).
 The sidebar's **Language Services** chevron expands **Prettier**, **TypeScript**,
 **ESLint**, and **Tailwind CSS**. Each page has an enable switch and an optional
-executable path; the Node.js executable is shared. **Save** persists settings and
+executable path; the Node.js executable is shared. Every path input has a dropdown
+of detected installations and a **…** button for the native file/directory picker.
+Choose an executable, an installation directory, or a tool's package directory;
+Cancel keeps the existing value. Manual entry remains available. Runtime discovery
+checks the open project's `node_modules`, PATH, common system locations, and nvm,
+fnm, asdf, and Volta installations without executing the candidates.
+
+The TypeScript page also has a **TypeScript runtime / package** selector. Choose a
+`typescript` package directory or one of its files; the editor resolves the package.
+TypeScript 5/6 runs through `typescript-language-server` using the selected package;
+TypeScript 7+ starts that package's native server. Leave it empty for automatic
+project detection. **Save** persists settings and
 restarts services for open files. **Cancel** discards changes.
 
 JavaScript, JSX, TypeScript, and TSX files get TypeScript and Tailwind completions
@@ -146,7 +165,12 @@ Prettier uses its CLI because it is a formatter, not an LSP server.
 For a GUI-launched app that cannot find Node.js, set its absolute executable path
 in Settings. Tool overrides accept executable paths or `.js`/`.mjs`/`.cjs` entry
 files without shell arguments. JavaScript entry files run with the configured Node.js.
-Service status and startup errors appear below the editor and on the corresponding
+The bottom **Editor Log** tab (also **View → Editor Log**) collects language-service,
+formatting, and file open/save/reload errors with service and file/project context.
+New errors reveal the log without taking keyboard focus. Entries are newest first,
+scrollable, and retained for the session (up to 500); **Clear** removes the history.
+Repeated service failures are logged once until the error changes or services restart.
+Inline code diagnostics stay in the editor. Service status also appears on its
 settings page; save Settings to retry after installing or repairing a tool.
 Tools and project configurations execute locally, so open projects you trust.
 
@@ -171,12 +195,17 @@ can find its Node.js runtime when opened from Finder. Startup failures include
 the process exit status and the last 8 KB of stderr in the sidebar.
 
 Send a task to stream replies, command output, and file changes in the sidebar.
+Replies render as selectable Markdown, and new or resumed chats request low
+response verbosity. Progress, plans, commands, and file changes appear as compact
+rows; expand a row to inspect its output. Approvals and errors remain visible.
 **Attach selection / file** includes the selected text, or the active file if
 nothing is selected (up to 64 KB). Codex also has project-directory context.
 The model menu uses models returned by App Server. **History** lists this editor's
 recent chats for the project; selecting one resumes it. **New chat** starts fresh.
 **Stop** interrupts the current task; **Disconnect** terminates this client’s server.
 Hiding the sidebar keeps a running task active.
+Drag the Codex panel's left divider to resize it; its width is kept when hidden
+and reopened. Project paths and account details are omitted from the panel header.
 
 Codex may edit the project by default. Broader access uses App Server approval
 requests, displayed with **Allow once** and **Deny**. Read-only mode applies to the
@@ -187,8 +216,8 @@ on disk: review does not apply or revert them. The existing Commit panel also sh
 the current working-tree changes. Avoid concurrent edits from other tools during
 an agent task. Failed saves and external modifications are reported and preserved.
 
-This is a native local App Server client, not the VS Code extension. Replies render
-as text. The sidebar retains the latest 500 items, clips very large outputs, and
+This is a native local App Server client, not the VS Code extension.
+The sidebar retains the latest 500 items, clips very large outputs, and
 loads up to 50 recent turns when resuming paginated history. It lists the latest
 100 project conversations before filtering for this editor. MCP elicitation forms
 are declined with an explanation; cloud tasks and image attachments are not included.
@@ -251,7 +280,7 @@ cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 ```
 
-Tests cover layout, directory selection, folder expansion, nested file opening, editing, tabs, blur saves,
+Tests cover native path selection/cancellation, runtime discovery, TypeScript runtime selection, sidebar resizing, horizontal scrolling, layout, directory selection, folder expansion, nested file opening, editing, tabs, blur saves,
 close protection, binary rejection, external changes, file permissions, terminal sessions,
 shell startup failures, and real PTY output, resizing, and exit status. Git tests cover
 branch and merge layouts, real repository history, changed files, keyboard selection,

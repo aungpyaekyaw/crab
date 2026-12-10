@@ -4,6 +4,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex,
         label::Label,
+        scroll::{ScrollableElement, Scrollbar, ScrollbarMode},
         v_flex,
     },
     prelude::FluentBuilder,
@@ -24,6 +25,7 @@ pub(crate) struct CommitPanel {
     selected: Option<Change>,
     _load: Option<Task<()>>,
     _poll: Option<Task<()>>,
+    scroll: ScrollHandle,
 }
 impl EventEmitter<DiffRequested> for CommitPanel {}
 
@@ -37,6 +39,7 @@ impl CommitPanel {
             selected: None,
             _load: None,
             _poll: None,
+            scroll: ScrollHandle::new(),
         }
     }
     pub(crate) fn set_directory(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
@@ -156,15 +159,31 @@ impl CommitPanel {
                         Label::new(change.path.clone())
                             .text_sm()
                             .text_color(color)
-                            .truncate()
-                            .flex_1()
-                            .min_w_0(),
+                            .whitespace_nowrap(),
                     )
             }))
     }
 }
 impl Render for CommitPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = window.text_style();
+        let width = self
+            .status
+            .iter()
+            .flat_map(|s| &s.changes)
+            .map(|change| {
+                window
+                    .text_system()
+                    .layout_line(
+                        change.path.clone(),
+                        rems(0.875).to_pixels(window.rem_size()),
+                        &[style.to_run(change.path.len())],
+                        None,
+                    )
+                    .width
+                    + px(64.)
+            })
+            .fold(px(0.), Pixels::max);
         v_flex()
             .id("commit-panel")
             .test_support()
@@ -200,12 +219,30 @@ impl Render for CommitPanel {
             .child(
                 v_flex()
                     .id("changed-files")
+                    .test_support()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .gap_3()
-                    .child(self.group(Group::Staged, cx))
-                    .child(self.group(Group::Unstaged, cx)),
+                    .overflow_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        v_flex()
+                            .min_w_full()
+                            .w(width)
+                            .flex_shrink_0()
+                            .gap_3()
+                            .child(self.group(Group::Staged, cx))
+                            .child(self.group(Group::Unstaged, cx)),
+                    )
+                    .vertical_scrollbar(&self.scroll)
+                    .child(
+                        div().absolute().inset_0().child(
+                            Scrollbar::horizontal(&self.scroll)
+                                .id("commit-horizontal-scrollbar")
+                                .mode(ScrollbarMode::Always)
+                                .viewport_from_layout(),
+                        ),
+                    ),
             )
     }
 }

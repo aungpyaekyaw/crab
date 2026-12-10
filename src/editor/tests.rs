@@ -85,13 +85,15 @@ fn formatting_is_undoable_and_preserves_newer_edits(cx: &mut TestAppContext) {
         });
         assert_eq!(input.read(cx).value().as_ref(), "newer edit");
         window.render_frame(cx);
-        assert!(
-            window
-                .find("format-error")
-                .value()
-                .unwrap()
-                .contains("changed while formatting")
-        );
+        assert!(window.try_find("format-error").is_none());
+        let entry = cx
+            .global::<crate::editor_log::EditorLog>()
+            .entries
+            .back()
+            .unwrap();
+        assert_eq!(entry.source, "Prettier");
+        assert_eq!(entry.path, path.canonicalize().unwrap());
+        assert!(entry.message.contains("changed while formatting"));
     })
     .unwrap();
 }
@@ -363,7 +365,12 @@ fn failed_saves_keep_edits_and_prevent_closing(cx: &mut TestAppContext) {
             assert_eq!(document.input.read(cx).value().as_ref(), "unsaved edits");
         });
         window.render_frame(cx);
-        assert!(window.find("save-error").visible());
+        assert!(window.try_find("save-error").is_none());
+        let log = cx.global::<crate::editor_log::EditorLog>();
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].source, "Save");
+        assert_eq!(log.entries[0].path, path.canonicalize().unwrap());
+        assert!(log.entries[0].message.contains("Could not save"));
     })
     .unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "external change");

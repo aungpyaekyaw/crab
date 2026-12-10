@@ -1,17 +1,99 @@
+use super::state::{Row, RowKind};
 use super::*;
 use gpui_kit::component::Disableable;
 use gpui_kit::{
     component::{
-        ActiveTheme, Sizable,
+        ActiveTheme, IconName, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         input::{Input, Textarea},
         label::Label,
         menu::{DropdownMenu, PopupMenuItem},
+        text::TextView,
         v_flex,
     },
     prelude::FluentBuilder,
 };
+
+impl CodexPanel {
+    fn transcript_row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let container = v_flex()
+            .id(("codex-message", index))
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap_2();
+        match row.kind {
+            RowKind::User => container
+                .p_3()
+                .bg(cx.theme().muted)
+                .rounded_md()
+                .child(Label::new(row.text.clone()).text_sm())
+                .into_any_element(),
+            RowKind::Assistant => container
+                .py_2()
+                .child(
+                    TextView::markdown(
+                        SharedString::from(format!("codex-reply-{}", row.id)),
+                        row.text.clone(),
+                    )
+                    .selectable(true)
+                    .scrollable(false)
+                    .text_sm(),
+                )
+                .into_any_element(),
+            RowKind::Activity => {
+                let id = row.id.clone();
+                let preview: String = row
+                    .text
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or("")
+                    .chars()
+                    .take(100)
+                    .collect();
+                container
+                    .child(
+                        Button::new(("codex-activity-toggle", index))
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .justify_start()
+                            .icon(if row.expanded {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .label(format!("{} · {preview}", row.title))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(row) =
+                                    this.conversation.rows.iter_mut().find(|row| row.id == id)
+                                {
+                                    row.expanded = !row.expanded;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .when(row.expanded, |view| {
+                        view.child(
+                            div()
+                                .id(("codex-activity-details", index))
+                                .test_support()
+                                .max_h(px(240.))
+                                .overflow_y_scroll()
+                                .p_2()
+                                .border_l_1()
+                                .border_color(cx.theme().border)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .child(Label::new(row.text.clone()).text_xs()),
+                        )
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+}
+
 impl Render for CodexPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let connected = self.client.is_some();
@@ -20,15 +102,12 @@ impl Render for CodexPanel {
         let models = self.models.clone();
         v_flex().id("codex-panel").test_support().size_full().min_h_0().gap_2().p_3().bg(cx.theme().background)
             .child(h_flex().gap_2().child(Label::new("Codex").text_lg().flex_1())
-                .child(Button::new("codex-settings").ghost().small().label("Settings").on_click(|_,window,cx|crate::settings::open_codex(window,cx)))
+                .child(Button::new("codex-settings").ghost().small().label("Settings").on_click(cx.listener(|this,_,window,cx|crate::settings::open_codex(this.root.clone(),window,cx))))
                 .child(Button::new("codex-close").ghost().small().label("Hide").on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Close)))))
-            .child(Label::new(self.root.as_ref().map(|r|r.display().to_string()).unwrap_or_else(||"Open a project directory to begin".into())).text_xs().truncate())
-            .child(Label::new(self.account.clone()).id("codex-account").text_xs())
             .child(h_flex().gap_2().flex_wrap()
                 .child(Button::new("codex-connect").small().label(if connected{"Disconnect"}else if self.working{"Cancel"}else{"Connect"}).on_click(cx.listener(|this,_,window,cx|if this.client.is_some() || this.working{this.disconnect(cx)}else{this.connect(window,cx)})))
                 .when(connected,|view|view
                     .child(Button::new("codex-login").small().label("Sign in").disabled(busy || self.login_id.is_some()).on_click(cx.listener(|this,_,window,cx|this.sign_in(window,cx))))
-                    .child(Button::new("codex-account-refresh").ghost().small().label("Refresh account").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.refresh_account(window,cx))))
                     .when(self.login_id.is_some(),|view|view.child(Button::new("codex-cancel-login").small().label("Cancel sign-in").disabled(self.working).on_click(cx.listener(|this,_,window,cx|{
                         this.request("account/login/cancel",json!({"loginId":this.login_id}),window,cx,|this,result,_,_|{this.login_id=None;this.account="Sign-in cancelled".into();if let Err(e)=result{this.error=Some(e.to_string());}});
                     })))))
@@ -53,9 +132,7 @@ impl Render for CodexPanel {
             .when_some(self.error.as_ref().or(self.conversation.error.as_ref()),|view,error|view.child(Label::new(error.clone()).id("codex-error").text_sm().text_color(cx.theme().danger)))
             .child(v_flex().id("codex-transcript").track_scroll(&self.scroll).overflow_y_scroll().flex_1().min_h_0().gap_3()
                 .when(self.conversation.rows.is_empty(),|view|view.child(Label::new("Ask a question or describe a change. Attach a file or selection to include editor context. Codex can edit files in this project unless Read-only is enabled in Settings.").text_sm().text_color(cx.theme().muted_foreground)))
-                .children(self.conversation.rows.iter().enumerate().map(|(index,row)|v_flex().id(("codex-message",index)).gap_1().p_2().border_1().border_color(cx.theme().border).rounded_md()
-                    .child(Label::new(row.title.clone()).text_xs().text_color(cx.theme().muted_foreground))
-                    .child(Label::new(row.text.clone()).text_sm())))
+                .children(self.conversation.rows.iter().enumerate().map(|(index,row)|self.transcript_row(index,row,cx)))
                 .children(self.approvals.iter().enumerate().map(|(index,approval)|v_flex().id(("codex-approval",index)).gap_2().p_2().border_1().border_color(cx.theme().warning).rounded_md()
                     .child(Label::new("Approval required").text_sm())
                     .child(Label::new(approval.description()).text_sm())

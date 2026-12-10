@@ -165,6 +165,93 @@ fn streamed_messages_are_scoped_and_completion_is_authoritative() {
     ));
     assert!(!state.running);
 }
+
+#[test]
+fn progress_stays_collapsible_during_streaming_and_history_restores_row_kinds() {
+    use state::RowKind;
+    let mut state = Conversation {
+        thread: Some("thread".into()),
+        ..Default::default()
+    };
+    state.item(
+        &json!({"id":"progress","type":"agentMessage","phase":"commentary","text":"Checking"}),
+    );
+    state.rows[0].expanded = true;
+    state.event(
+        "item/agentMessage/delta",
+        &json!({"threadId":"thread","itemId":"progress","delta":" files…"}),
+    );
+    assert_eq!(state.rows[0].kind, RowKind::Activity);
+    assert_eq!(state.rows[0].title, "Progress");
+    assert_eq!(state.rows[0].text, "Checking files…");
+    let progress =
+        json!({"id":"progress","type":"agentMessage","phase":"commentary","text":"Checked files."});
+    state.item(&progress);
+    assert!(state.rows[0].expanded);
+    assert_eq!(state.rows[0].text, "Checked files.");
+
+    state.resume(&json!({"id":"thread","turns":[{"status":"completed","items":[
+        {"id":"user","type":"userMessage","content":[{"text":"Fix it"}]},
+        progress,
+        {"id":"command","type":"commandExecution","command":"cargo test","status":"failed","aggregatedOutput":"failure details"},
+        {"id":"files","type":"fileChange","status":"completed","changes":[{"path":"src/main.rs","diff":"-before\n+after"}]},
+        {"id":"final","type":"agentMessage","phase":"final_answer","text":"**Done.**"},
+        {"id":"legacy","type":"agentMessage","text":"Older reply without phase."}
+    ]}]}));
+    assert_eq!(
+        state.rows.iter().map(|row| row.kind).collect::<Vec<_>>(),
+        vec![
+            RowKind::User,
+            RowKind::Activity,
+            RowKind::Activity,
+            RowKind::Activity,
+            RowKind::Assistant,
+            RowKind::Assistant,
+        ]
+    );
+    assert!(state.rows.iter().all(|row| !row.expanded));
+    assert!(state.rows[2].title.contains("failed"));
+    assert!(state.rows[2].text.contains("failure details"));
+    assert!(state.rows[3].text.contains("-before\n+after"));
+}
+
+#[gpui_kit::test]
+fn transcript_hides_activity_details_until_expanded(cx: &mut TestAppContext) {
+    use gpui_kit::{base::Root, test::TestWindowExt};
+    cx.update(gpui_kit::init);
+    let mut panel = None;
+    let handle = cx.open_window(size(px(400.), px(1000.)), |window, cx| {
+        let view = cx.new(|cx| CodexPanel::new(window, cx));
+        view.update(cx, |panel, _| {
+            panel.conversation.item(&json!({"id":"command","type":"commandExecution","command":"cargo test","status":"completed","aggregatedOutput":"All tests passed"}));
+            panel.conversation.item(&json!({"id":"answer","type":"agentMessage","phase":"final_answer","text":"**Fixed.**\n\n- Tests passed.\n\n```rust\nlet ready = true;\n```"}));
+        });
+        panel = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("codex-activity-toggle", 0usize)).visible());
+        assert!(
+            window
+                .try_find(("codex-activity-details", 0usize))
+                .is_none()
+        );
+        assert!(window.find(("codex-message", 1usize)).visible());
+        window.click(("codex-activity-toggle", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.find(("codex-activity-details", 0usize)).visible());
+        assert!(panel.as_ref().unwrap().read(cx).conversation.rows[0].expanded);
+        window.click(("codex-activity-toggle", 0usize), cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find(("codex-activity-details", 0usize))
+                .is_none()
+        );
+    })
+    .unwrap();
+}
 #[test]
 fn permissions_are_explicit_and_login_urls_are_checked() {
     let a = Approval {
@@ -190,6 +277,7 @@ fn permissions_are_explicit_and_login_urls_are_checked() {
     assert_eq!(opts["sandbox"], "workspace-write");
     assert_eq!(opts["approvalPolicy"], "on-request");
     assert_eq!(opts["approvalsReviewer"], "user");
+    assert_eq!(opts["config"]["model_verbosity"], "low");
 }
 #[gpui_kit::test]
 fn sidebar_does_not_start_a_server_until_connect(cx: &mut TestAppContext) {
@@ -203,7 +291,8 @@ fn sidebar_does_not_start_a_server_until_connect(cx: &mut TestAppContext) {
     });
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("codex-account").value(), Some("Not connected"));
+        assert!(window.try_find("codex-account").is_none());
+        assert!(window.try_find("codex-account-refresh").is_none());
         window.click("codex-connect", cx);
         window.render_frame(cx);
         assert!(

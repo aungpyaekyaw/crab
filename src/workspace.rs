@@ -1,24 +1,25 @@
 use gpui_kit::{
     component::{
-        ActiveTheme, Sizable, h_flex,
-        resizable::{resizable_panel, v_resizable},
+        ActiveTheme, Sizable, WindowExt,
+        notification::Notification,
+        resizable::{h_resizable, resizable_panel, v_resizable},
         tab::{Tab, TabBar},
         v_flex,
     },
-    prelude::FluentBuilder,
     *,
 };
 
 use crate::{
     codex::{CodexPanel, PanelEvent},
     editor::EditorArea,
+    editor_log::{EditorLog, LogPanel},
     git::{
         GitLog, MergeRequest, RepositoryChanged,
         changes::{ChangeView, CloseDiff, CommitPanel, DiffRequested},
     },
     menu::{
-        FormatDocument, OpenDirectory, Quit, SaveFile, ShowCodex, ShowCommitPanel, ShowGitLog,
-        ShowSettings,
+        FormatDocument, NewWindow, OpenDirectory, Quit, SaveFile, ShowCodex, ShowCommitPanel,
+        ShowEditorLog, ShowGitLog, ShowSettings,
     },
     project::{DirectoryOpened, FileSelected, ProjectPanel},
     terminal::TerminalDock,
@@ -30,7 +31,8 @@ pub(crate) struct Workspace {
     editor: Entity<EditorArea>,
     terminal: Entity<TerminalDock>,
     git_log: Entity<GitLog>,
-    git_visible: bool,
+    bottom_tab: usize,
+    editor_log: Entity<LogPanel>,
     commit_panel: Entity<CommitPanel>,
     change_view: Entity<ChangeView>,
     commit_visible: bool,
@@ -47,12 +49,19 @@ impl Workspace {
         focus_handle.focus(window, cx);
         let project_panel = cx.new(|_| ProjectPanel::default());
         let editor = cx.new(|_| EditorArea::default());
-        let terminal = cx.new(|cx| TerminalDock::new(window, cx));
+        let terminal = cx.new(|_| TerminalDock::new());
         let git_log = cx.new(GitLog::new);
+        let editor_log = cx.new(LogPanel::new);
         let commit_panel = cx.new(|_| CommitPanel::new());
         let change_view = cx.new(ChangeView::new);
         let codex = cx.new(|cx| CodexPanel::new(window, cx));
         let subscriptions = vec![
+            cx.observe_global::<EditorLog>(|this, cx| {
+                if !cx.global::<EditorLog>().entries.is_empty() {
+                    this.bottom_tab = 2;
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(&codex,window,|this,panel,event: &PanelEvent,window,cx|{
                 match event {
                     PanelEvent::Send => {
@@ -127,14 +136,14 @@ impl Workspace {
                     }
                 },
             ),
-            cx.subscribe(&project_panel, |this, _, event: &DirectoryOpened, cx| {
+            cx.subscribe_in(&project_panel, window, |this, _, event: &DirectoryOpened, window, cx| {
                 this.diff_visible = false;
                 this.project_root=Some(event.0.clone());
                 this.codex.update(cx,|panel,cx|panel.set_directory(event.0.clone(),cx));
                 this.commit_panel
                     .update(cx, |panel, cx| panel.set_directory(event.0.clone(), cx));
                 this.terminal
-                    .update(cx, |terminal, _| terminal.set_directory(event.0.clone()));
+                    .update(cx, |terminal, cx| terminal.set_directory(event.0.clone(), window, cx));
                 cx.notify();
                 this.git_log
                     .update(cx, |log, cx| log.set_directory(event.0.clone(), cx));
@@ -185,7 +194,8 @@ impl Workspace {
             editor,
             terminal,
             git_log,
-            git_visible: false,
+            bottom_tab: 0,
+            editor_log,
             commit_panel,
             change_view,
             commit_visible: false,
@@ -231,7 +241,7 @@ impl Workspace {
     }
 
     fn show_git_log(&mut self, _: &ShowGitLog, window: &mut Window, cx: &mut Context<Self>) {
-        self.git_visible = true;
+        self.bottom_tab = 1;
         self.git_log.update(cx, |log, cx| log.show(window, cx));
         cx.notify();
     }
@@ -244,17 +254,29 @@ impl Render for Workspace {
             .test_support()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::open_directory))
+            .on_action(cx.listener(|this, _: &NewWindow, window, cx| {
+                if let Err(error) = crate::app::new_instance(this.project_root.as_deref()) {
+                    window.push_notification(
+                        Notification::error(format!("Could not open another window: {error}")),
+                        cx,
+                    );
+                }
+            }))
             .on_action(cx.listener(Self::save_file))
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::show_git_log))
+            .on_action(cx.listener(|this, _: &ShowEditorLog, _, cx| {
+                this.bottom_tab = 2;
+                cx.notify();
+            }))
             .on_action(cx.listener(Self::show_commit_panel))
             .on_action(cx.listener(|this, _: &ShowCodex, _, cx| {
                 this.codex_visible = !this.codex_visible;
                 cx.notify();
             }))
-            .on_action(
-                cx.listener(|_, _: &ShowSettings, window, cx| crate::settings::open(window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+                crate::settings::open(this.project_root.clone(), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| {
                 if !this.diff_visible {
                     this.editor
@@ -267,130 +289,163 @@ impl Render for Workspace {
         #[cfg(not(target_os = "macos"))]
         let workspace = workspace.child(crate::menu::menu_bar(cx));
         workspace.child(
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .child(
-                    div().flex_1().h_full().min_w_0().min_h_0().child(
-                        v_resizable("workspace-panes")
-                            .child(
-                                resizable_panel().size_range(px(132.)..Pixels::MAX).child(
-                                    h_flex()
-                                        .size_full()
-                                        .min_h_0()
-                                        .child(
-                                            v_flex()
-                                                .id("left-sidebar")
-                                                .when(
-                                                    self.codex_visible
-                                                        && window.viewport_size().width < px(900.),
-                                                    |view| view.hidden(),
-                                                )
-                                                .w(px(240.))
-                                                .h_full()
-                                                .flex_shrink_0()
-                                                .child(
-                                                    TabBar::new("sidebar-tabs")
-                                                        .small()
-                                                        .flex_shrink_0()
-                                                        .selected_index(usize::from(
-                                                            self.commit_visible,
-                                                        ))
-                                                        .child(Tab::new().label("Project"))
-                                                        .child(Tab::new().label("Commit"))
-                                                        .on_click(cx.listener(
-                                                            |this, index, _, cx| {
-                                                                this.commit_visible = *index == 1;
-                                                                this.commit_panel.update(
-                                                                    cx,
-                                                                    |panel, cx| {
-                                                                        panel.show(
+            div().flex_1().min_h_0().child(
+                h_resizable("codex-panes")
+                    .child(
+                        resizable_panel().size_range(px(100.)..Pixels::MAX).child(
+                            v_resizable("workspace-panes")
+                                .child(
+                                    resizable_panel().size_range(px(132.)..Pixels::MAX).child(
+                                        h_resizable("sidebar-panes")
+                                            .child(
+                                                resizable_panel()
+                                                    .size(px(240.))
+                                                    .flex_none()
+                                                    .size_range(px(160.)..px(600.))
+                                                    .visible(
+                                                        !(self.codex_visible
+                                                            && window.viewport_size().width
+                                                                < px(900.)),
+                                                    )
+                                                    .child(
+                                                        v_flex()
+                                                            .id("left-sidebar")
+                                                            .w_full()
+                                                            .h_full()
+                                                            .flex_shrink_0()
+                                                            .child(
+                                                                TabBar::new("sidebar-tabs")
+                                                                    .small()
+                                                                    .flex_shrink_0()
+                                                                    .selected_index(usize::from(
+                                                                        self.commit_visible,
+                                                                    ))
+                                                                    .child(
+                                                                        Tab::new().label("Project"),
+                                                                    )
+                                                                    .child(
+                                                                        Tab::new().label("Commit"),
+                                                                    )
+                                                                    .on_click(cx.listener(
+                                                                        |this, index, _, cx| {
+                                                                            this.commit_visible =
+                                                                                *index == 1;
+                                                                            this.commit_panel
+                                                                                .update(
+                                                                                    cx,
+                                                                                    |panel, cx| {
+                                                                                        panel.show(
                                                                             this.commit_visible,
                                                                             cx,
                                                                         )
-                                                                    },
-                                                                );
+                                                                                    },
+                                                                                );
+                                                                            cx.notify();
+                                                                        },
+                                                                    )),
+                                                            )
+                                                            .child(div().flex_1().min_h_0().child(
+                                                                if self.commit_visible {
+                                                                    self.commit_panel
+                                                                        .clone()
+                                                                        .into_any_element()
+                                                                } else {
+                                                                    self.project_panel
+                                                                        .clone()
+                                                                        .into_any_element()
+                                                                },
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                resizable_panel()
+                                                    .size_range(px(100.)..Pixels::MAX)
+                                                    .child(
+                                                        div().flex_1().min_w_0().h_full().child(
+                                                            if self.diff_visible {
+                                                                self.change_view
+                                                                    .clone()
+                                                                    .into_any_element()
+                                                            } else {
+                                                                self.editor
+                                                                    .clone()
+                                                                    .into_any_element()
+                                                            },
+                                                        ),
+                                                    ),
+                                            ),
+                                    ),
+                                )
+                                .child(
+                                    resizable_panel()
+                                        .size(px(240.))
+                                        .size_range(px(152.)..Pixels::MAX)
+                                        .child(
+                                            v_flex()
+                                                .size_full()
+                                                .min_h_0()
+                                                .child(
+                                                    TabBar::new("tool-tabs")
+                                                        .small()
+                                                        .flex_shrink_0()
+                                                        .selected_index(self.bottom_tab)
+                                                        .child(Tab::new().label("Terminal"))
+                                                        .child(Tab::new().label("Git Log"))
+                                                        .child(Tab::new().label("Editor Log"))
+                                                        .on_click(cx.listener(
+                                                            |this, index, window, cx| {
+                                                                this.bottom_tab = *index;
+                                                                if this.bottom_tab == 1 {
+                                                                    this.git_log.update(
+                                                                        cx,
+                                                                        |log, cx| {
+                                                                            log.show(window, cx)
+                                                                        },
+                                                                    );
+                                                                } else if this.bottom_tab == 0 {
+                                                                    this.terminal.update(
+                                                                        cx,
+                                                                        |terminal, cx| {
+                                                                            terminal
+                                                                                .focus(window, cx)
+                                                                        },
+                                                                    );
+                                                                }
                                                                 cx.notify();
                                                             },
                                                         )),
                                                 )
-                                                .child(div().flex_1().min_h_0().child(
-                                                    if self.commit_visible {
-                                                        self.commit_panel.clone().into_any_element()
-                                                    } else {
-                                                        self.project_panel
-                                                            .clone()
-                                                            .into_any_element()
-                                                    },
-                                                )),
-                                        )
-                                        .child(div().flex_1().min_w_0().h_full().child(
-                                            if self.diff_visible {
-                                                self.change_view.clone().into_any_element()
-                                            } else {
-                                                self.editor.clone().into_any_element()
-                                            },
-                                        )),
-                                ),
-                            )
-                            .child(
-                                resizable_panel()
-                                    .size(px(240.))
-                                    .size_range(px(152.)..Pixels::MAX)
-                                    .child(
-                                        v_flex()
-                                            .size_full()
-                                            .min_h_0()
-                                            .child(
-                                                TabBar::new("tool-tabs")
-                                                    .small()
-                                                    .flex_shrink_0()
-                                                    .selected_index(usize::from(self.git_visible))
-                                                    .child(Tab::new().label("Terminal"))
-                                                    .child(Tab::new().label("Git Log"))
-                                                    .on_click(cx.listener(
-                                                        |this, index, window, cx| {
-                                                            this.git_visible = *index == 1;
-                                                            if this.git_visible {
-                                                                this.git_log
-                                                                    .update(cx, |log, cx| {
-                                                                        log.show(window, cx)
-                                                                    });
-                                                            } else {
-                                                                this.terminal.update(
-                                                                    cx,
-                                                                    |terminal, cx| {
-                                                                        terminal.focus(window, cx)
-                                                                    },
-                                                                );
-                                                            }
-                                                            cx.notify();
+                                                .child(
+                                                    div().flex_1().min_h_0().child(
+                                                        match self.bottom_tab {
+                                                            1 => self
+                                                                .git_log
+                                                                .clone()
+                                                                .into_any_element(),
+                                                            2 => self
+                                                                .editor_log
+                                                                .clone()
+                                                                .into_any_element(),
+                                                            _ => self
+                                                                .terminal
+                                                                .clone()
+                                                                .into_any_element(),
                                                         },
-                                                    )),
-                                            )
-                                            .child(div().flex_1().min_h_0().child(
-                                                if self.git_visible {
-                                                    self.git_log.clone().into_any_element()
-                                                } else {
-                                                    self.terminal.clone().into_any_element()
-                                                },
-                                            )),
-                                    ),
-                            ),
-                    ),
-                )
-                .when(self.codex_visible, |view| {
-                    view.child(
-                        div()
-                            .w(px(380.))
-                            .max_w(relative(0.65))
-                            .flex_shrink_0()
-                            .h_full()
-                            .border_l_1()
-                            .border_color(cx.theme().border)
-                            .child(self.codex.clone()),
+                                                    ),
+                                                ),
+                                        ),
+                                ),
+                        ),
                     )
-                }),
+                    .child(
+                        resizable_panel()
+                            .size(px(380.))
+                            .flex_none()
+                            .size_range(px(260.)..window.viewport_size().width * 0.65)
+                            .visible(self.codex_visible)
+                            .child(self.codex.clone()),
+                    ),
+            ),
         )
     }
 }

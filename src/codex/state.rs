@@ -1,10 +1,19 @@
 use serde_json::{Value, json};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowKind {
+    User,
+    Assistant,
+    Activity,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Row {
     pub id: String,
+    pub kind: RowKind,
     pub title: String,
     pub text: String,
+    pub expanded: bool,
 }
 #[derive(Default)]
 pub(super) struct Conversation {
@@ -16,7 +25,7 @@ pub(super) struct Conversation {
     pub error: Option<String>,
 }
 impl Conversation {
-    pub fn row(&mut self, id: &str, title: &str, text: &str, append: bool) {
+    pub fn row(&mut self, id: &str, kind: RowKind, title: &str, text: &str, append: bool) {
         // shortcut: retain 500 visible items; add transcript virtualization for longer sessions.
         let row = if let Some(index) = self.rows.iter().position(|r| r.id == id) {
             &mut self.rows[index]
@@ -26,13 +35,16 @@ impl Conversation {
             }
             self.rows.push(Row {
                 id: id.into(),
+                kind,
                 title: title.into(),
                 text: String::new(),
+                expanded: false,
             });
             self.rows.last_mut().unwrap()
         };
-        row.title = title.into();
         if !append {
+            row.kind = kind;
+            row.title = title.into();
             row.text.clear();
         }
         let available = 256_000usize.saturating_sub(row.text.len());
@@ -42,7 +54,14 @@ impl Conversation {
     pub fn item(&mut self, item: &Value) {
         let id = item["id"].as_str().unwrap_or("unknown");
         match item["type"].as_str().unwrap_or("") {
-            "agentMessage" => self.row(id, "Codex", item["text"].as_str().unwrap_or(""), false),
+            "agentMessage" => {
+                let (kind, title) = if item["phase"] == "commentary" {
+                    (RowKind::Activity, "Progress")
+                } else {
+                    (RowKind::Assistant, "Codex")
+                };
+                self.row(id, kind, title, item["text"].as_str().unwrap_or(""), false);
+            }
             "userMessage" => {
                 let text = item["content"]
                     .as_array()
@@ -51,11 +70,12 @@ impl Conversation {
                     .filter_map(|v| v["text"].as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                self.row(id, "You", &text, false);
+                self.row(id, RowKind::User, "You", &text, false);
             }
             "commandExecution" => self.row(
                 id,
-                "Command",
+                RowKind::Activity,
+                &format!("Command · {}", item["status"].as_str().unwrap_or("running")),
                 &format!(
                     "{}\n{}\n{}",
                     item["command"].as_str().unwrap_or(""),
@@ -66,7 +86,11 @@ impl Conversation {
             ),
             "fileChange" => self.row(
                 id,
-                "File changes",
+                RowKind::Activity,
+                &format!(
+                    "File changes · {}",
+                    item["status"].as_str().unwrap_or("pending")
+                ),
                 &item["changes"]
                     .as_array()
                     .into_iter()
@@ -82,9 +106,16 @@ impl Conversation {
                     .join("\n"),
                 false,
             ),
-            "plan" => self.row(id, "Plan", item["text"].as_str().unwrap_or(""), false),
+            "plan" => self.row(
+                id,
+                RowKind::Activity,
+                "Plan",
+                item["text"].as_str().unwrap_or(""),
+                false,
+            ),
             "mcpToolCall" => self.row(
                 id,
+                RowKind::Activity,
                 "Tool",
                 &format!(
                     "{} / {} · {}",
@@ -130,12 +161,14 @@ impl Conversation {
             "item/started" | "item/completed" => self.item(&params["item"]),
             "item/agentMessage/delta" => self.row(
                 params["itemId"].as_str().unwrap_or("message"),
+                RowKind::Assistant,
                 "Codex",
                 params["delta"].as_str().unwrap_or(""),
                 true,
             ),
             "item/commandExecution/outputDelta" => self.row(
                 params["itemId"].as_str().unwrap_or("command"),
+                RowKind::Activity,
                 "Command",
                 params["delta"].as_str().unwrap_or(""),
                 true,
@@ -143,6 +176,7 @@ impl Conversation {
             "turn/diff/updated" => self.diff = params["diff"].as_str().unwrap_or("").into(),
             "turn/plan/updated" => self.row(
                 "plan",
+                RowKind::Activity,
                 "Plan",
                 &params["plan"]
                     .as_array()
@@ -240,7 +274,7 @@ pub(super) fn thread_options(
     root: &std::path::Path,
     config: &crate::settings::CodexConfig,
 ) -> Value {
-    json!({"cwd":root,"model":if config.model.trim().is_empty(){None}else{Some(config.model.trim())},"sandbox":if config.read_only{"read-only"}else{"workspace-write"},"approvalPolicy":"on-request","approvalsReviewer":"user"})
+    json!({"cwd":root,"model":if config.model.trim().is_empty(){None}else{Some(config.model.trim())},"sandbox":if config.read_only{"read-only"}else{"workspace-write"},"approvalPolicy":"on-request","approvalsReviewer":"user","config":{"model_verbosity":"low"}})
 }
 pub(super) fn login_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|u| {

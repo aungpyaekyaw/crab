@@ -5,6 +5,16 @@ use gpui_kit::{
 
 use crate::{menu, workspace::Workspace};
 
+pub(crate) fn new_instance(directory: Option<&std::path::Path>) -> anyhow::Result<()> {
+    let mut command = smol::process::Command::new(std::env::current_exe()?);
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
+    // The new window owns its own workspace and outlives the launching instance.
+    command.reap_on_drop(true).spawn()?;
+    Ok(())
+}
+
 pub(crate) fn run() {
     application()
         .with_assets(assets::Assets)

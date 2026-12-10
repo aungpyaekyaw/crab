@@ -91,3 +91,59 @@ fn settings_navigation_cancel_and_save(cx: &mut gpui_kit::TestAppContext) {
     assert!(!saved.config.tailwind.enabled);
     assert!(saved.config.codex.read_only);
 }
+
+#[gpui_kit::test]
+fn native_path_picker_resolves_directories_and_cancel_keeps_selection(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::{AppContext, ScrollDelta, base::Root, point, px, size, test::TestWindowExt};
+    let directory = tempfile::tempdir().unwrap();
+    let config_path = directory.path().join("settings.json");
+    let bin = directory.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let node = bin.join(if cfg!(windows) { "node.exe" } else { "node" });
+    std::fs::write(&node, "test runtime").unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(Settings::load(config_path.clone()));
+        crate::language_services::init(cx);
+    });
+    let handle = cx.open_window(size(px(1000.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| crate::workspace::Workspace::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        super::open(Some(directory.path().into()), window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    for selection in [Some(directory.path().to_path_buf()), None] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("service-setting", 0usize), cx);
+            window.scroll(
+                "service-settings-content",
+                ScrollDelta::Pixels(point(px(0.), px(-800.))),
+                cx,
+            );
+            window.click(("node-path", 1usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.files && options.directories && !options.multiple);
+            selection.clone().map(|path| vec![path])
+        });
+        cx.run_until_parked();
+    }
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("save-settings", cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        Settings::load(config_path).config.node,
+        node.display().to_string()
+    );
+}

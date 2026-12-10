@@ -25,7 +25,10 @@ fn header_tabs_fit_between_the_label_and_add_button_with_full_width_content(
     cx.update(gpui_kit::init);
     let mut dock = None;
     let handle = cx.add_window(|window, cx| {
-        let view = cx.new(|cx| TerminalDock::new(window, cx));
+        let view = cx.new(|_| TerminalDock::new());
+        view.update(cx, |dock, cx| {
+            dock.set_directory(std::env::temp_dir(), window, cx)
+        });
         dock = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -79,7 +82,10 @@ fn terminals_keep_independent_output_and_focus_and_can_be_closed(cx: &mut TestAp
     cx.update(gpui_kit::init);
     let mut dock = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| TerminalDock::new(window, cx));
+        let view = cx.new(|_| TerminalDock::new());
+        view.update(cx, |dock, cx| {
+            dock.set_directory(std::env::temp_dir(), window, cx)
+        });
         dock = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -155,4 +161,36 @@ fn terminals_keep_independent_output_and_focus_and_can_be_closed(cx: &mut TestAp
         assert_eq!(dock.sessions.len(), 1);
         assert_eq!(dock.sessions[0].session.read(cx).number, 3);
     });
+}
+
+#[gpui_kit::test]
+fn terminal_waits_for_a_project_and_keeps_existing_sessions(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let directory = crate::test_support::TestDirectory::new();
+    let mut dock = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| TerminalDock::new());
+        dock = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let dock = dock.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("new-terminal").disabled(), Some(true));
+        dock.update(cx, |dock, cx| {
+            dock.add(true, window, cx);
+            assert!(dock.sessions.is_empty());
+            assert!(dock.directory.is_none());
+            dock.set_directory(directory.0.clone(), window, cx);
+            assert_eq!(dock.sessions.len(), 1);
+            assert_eq!(dock.directory.as_ref(), Some(&directory.0));
+            let first = dock.sessions[0].session.clone();
+            dock.set_directory(std::env::temp_dir(), window, cx);
+            assert_eq!(dock.sessions.len(), 1);
+            assert_eq!(dock.sessions[0].session, first);
+        });
+        window.render_frame(cx);
+        assert_ne!(window.find("new-terminal").disabled(), Some(true));
+    })
+    .unwrap();
 }

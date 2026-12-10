@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     component::{
-        ActiveTheme, IconName, Sizable,
+        ActiveTheme, Disableable, IconName, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         label::Label,
@@ -29,20 +29,27 @@ pub(crate) struct TerminalDock {
 }
 
 impl TerminalDock {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut dock = Self {
+    pub(crate) fn new() -> Self {
+        Self {
             sessions: Vec::new(),
             active: None,
             next_number: 1,
-            directory: std::env::current_dir().ok(),
+            directory: None,
             tab_scroll: ScrollHandle::new(),
-        };
-        dock.add(false, window, cx);
-        dock
+        }
     }
 
-    pub(crate) fn set_directory(&mut self, directory: PathBuf) {
+    pub(crate) fn set_directory(
+        &mut self,
+        directory: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.directory = Some(directory);
+        if self.sessions.is_empty() {
+            self.add(false, window, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -52,6 +59,9 @@ impl TerminalDock {
     }
 
     fn add(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.directory.is_none() {
+            return;
+        }
         let session =
             cx.new(|cx| Session::new(self.next_number, self.directory.clone(), window, cx));
         let subscription = cx.observe(&session, |_, _, cx| cx.notify());
@@ -173,6 +183,7 @@ impl Render for TerminalDock {
                             .icon(IconName::Plus)
                             .accessibility_label("New terminal")
                             .tooltip("New terminal")
+                            .disabled(self.directory.is_none())
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add(true, window, cx)),
                             ),
@@ -187,7 +198,14 @@ impl Render for TerminalDock {
                         panel.child(self.sessions[index].session.clone())
                     })
                     .when(self.active.is_none(), |panel| {
-                        panel.child(Label::new("Use + to open a terminal.").p_2())
+                        panel.child(
+                            Label::new(if self.directory.is_some() {
+                                "Use + to open a terminal."
+                            } else {
+                                "Open a project directory to start a terminal."
+                            })
+                            .p_2(),
+                        )
                     }),
             )
     }

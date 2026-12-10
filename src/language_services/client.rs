@@ -45,6 +45,7 @@ impl Client {
         mut command: std::process::Command,
         root: &Path,
         service: Service,
+        typescript_sdk: &str,
     ) -> Result<Self> {
         #[cfg(unix)]
         {
@@ -120,7 +121,8 @@ impl Client {
                     "publishDiagnostics":{"versionSupport":true}
                 }
             },
-            "initializationOptions":{"userLanguages":{"typescriptreact":"javascriptreact"},"provideFormatter":false}
+            "initializationOptions":{"userLanguages":{"typescriptreact":"javascriptreact"},"provideFormatter":false,
+                "tsserver":{"path":if service == Service::TypeScript && !typescript_sdk.is_empty() { Some(Path::new(typescript_sdk).join("lib/tsserver.js")) } else { None }}}
         })).await?;
         let encoding = capabilities
             .pointer("/capabilities/positionEncoding")

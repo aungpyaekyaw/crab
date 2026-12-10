@@ -5,6 +5,7 @@ use gpui_kit::{
         Icon, IconName, h_flex,
         label::Label,
         list::ListItem,
+        scroll::{ScrollableElement, Scrollbar, ScrollbarMode},
         tree::{TreeEvent, TreeItem, TreeState, tree},
     },
     *,
@@ -28,6 +29,7 @@ pub(super) struct ProjectTree {
     roots: Vec<usize>,
     nodes: Vec<Node>,
     _subscription: Subscription,
+    horizontal_scroll: ScrollHandle,
 }
 
 impl EventEmitter<FileSelected> for ProjectTree {}
@@ -47,6 +49,7 @@ impl ProjectTree {
             roots: Vec::new(),
             nodes: Vec::new(),
             _subscription: subscription,
+            horizontal_scroll: ScrollHandle::new(),
         };
         this.roots = this.add_entries(directory, entries);
         this.refresh(cx);
@@ -177,77 +180,110 @@ impl ProjectTree {
 }
 
 impl Render for ProjectTree {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
+        let style = window.text_style();
+        let state = self.state.read(cx);
+        let mut width = px(0.);
+        let mut index = 0;
+        while let Some(entry) = state.entry(index) {
+            let label = &entry.item().label;
+            let text = window.text_system().layout_line(
+                label.clone(),
+                style.font_size.to_pixels(window.rem_size()),
+                &[style.to_run(label.len())],
+                None,
+            );
+            width = width.max(text.width + px(64. + entry.depth() as f32 * 16.));
+            index += 1;
+        }
         div()
             .id("project-tree")
+            .test_support()
+            .relative()
             .size_full()
+            .overflow_x_scroll()
+            .track_scroll(&self.horizontal_scroll)
             .capture_key_down(cx.listener(Self::confirm))
-            .child(tree(&self.state, move |index, entry, _, _, _| {
-                let id = entry.item().id.clone();
-                let view = view.clone();
-                ListItem::new(index)
-                    .h(px(28.))
-                    .gap_1()
-                    .pr_2()
-                    .pl(px(8. + entry.depth() as f32 * 16.))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
+            .child(
+                div()
+                    .h_full()
+                    .min_w_full()
+                    .w(width)
+                    .flex_shrink_0()
+                    .child(tree(&self.state, move |index, entry, _, _, _| {
+                        let id = entry.item().id.clone();
+                        let view = view.clone();
+                        ListItem::new(index)
+                            .h(px(28.))
                             .gap_1()
+                            .pr_2()
+                            .pl(px(8. + entry.depth() as f32 * 16.))
                             .child(
-                                div()
-                                    .id(("tree-arrow", index))
-                                    .test_support()
-                                    .size_4()
-                                    .flex_shrink_0()
-                                    .child(if entry.is_folder() {
-                                        Icon::new(if entry.is_expanded() {
-                                            IconName::ChevronDown
-                                        } else {
-                                            IconName::ChevronRight
-                                        })
-                                        .size_4()
-                                        .into_any_element()
-                                    } else {
-                                        div().into_any_element()
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id(("tree-icon", index))
-                                    .test_support()
-                                    .size_4()
-                                    .flex_shrink_0()
+                                h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .gap_1()
                                     .child(
-                                        Icon::new(if entry.is_folder() {
-                                            if entry.is_expanded() {
-                                                IconName::FolderOpen
+                                        div()
+                                            .id(("tree-arrow", index))
+                                            .test_support()
+                                            .size_4()
+                                            .flex_shrink_0()
+                                            .child(if entry.is_folder() {
+                                                Icon::new(if entry.is_expanded() {
+                                                    IconName::ChevronDown
+                                                } else {
+                                                    IconName::ChevronRight
+                                                })
+                                                .size_4()
+                                                .into_any_element()
                                             } else {
-                                                IconName::Folder
-                                            }
-                                        } else {
-                                            IconName::File
-                                        })
-                                        .size_4(),
+                                                div().into_any_element()
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("tree-icon", index))
+                                            .test_support()
+                                            .size_4()
+                                            .flex_shrink_0()
+                                            .child(
+                                                Icon::new(if entry.is_folder() {
+                                                    if entry.is_expanded() {
+                                                        IconName::FolderOpen
+                                                    } else {
+                                                        IconName::Folder
+                                                    }
+                                                } else {
+                                                    IconName::File
+                                                })
+                                                .size_4(),
+                                            ),
+                                    )
+                                    .child(
+                                        Label::new(entry.item().label.clone())
+                                            .id(("tree-name", index))
+                                            .whitespace_nowrap(),
                                     ),
                             )
-                            .child(
-                                Label::new(entry.item().label.clone())
-                                    .id(("tree-name", index))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate(),
-                            ),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            this.state.focus_handle(cx).focus(window, cx);
-                            this.open_file(&id, cx);
-                        });
-                    })
-            }))
+                            .on_click(move |_, window, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.state.focus_handle(cx).focus(window, cx);
+                                    this.open_file(&id, cx);
+                                });
+                            })
+                    })),
+            )
+            .child(
+                div().absolute().inset_0().child(
+                    Scrollbar::horizontal(&self.horizontal_scroll)
+                        .id("project-horizontal-scrollbar")
+                        .mode(ScrollbarMode::Always)
+                        .viewport_from_layout(),
+                ),
+            )
+            .vertical_scrollbar(self.state.read(cx).scroll_handle())
     }
 }
 

@@ -127,7 +127,7 @@ fn keyboard_opens_same_named_files_using_their_full_paths(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn tree_rows_keep_icons_and_long_names_aligned_inside_the_panel(cx: &mut TestAppContext) {
+fn tree_rows_keep_icons_aligned_and_scroll_long_names(cx: &mut TestAppContext) {
     use gpui_kit::{ParentElement, Styled, div, px, size};
 
     let directory = TestDirectory::new();
@@ -161,7 +161,7 @@ fn tree_rows_keep_icons_and_long_names_aligned_inside_the_panel(cx: &mut TestApp
                 window.render_frame(cx);
                 let row = window.find_by_label(folder);
                 if row.expanded() != Some(expanded) {
-                    let point = row.bounds().center();
+                    let point = gpui_kit::point(px(80.), row.bounds().center().y);
                     window.pointer_down(point, MouseButton::Left, cx);
                     window.pointer_up(point, MouseButton::Left, cx);
                 }
@@ -189,7 +189,7 @@ fn tree_rows_keep_icons_and_long_names_aligned_inside_the_panel(cx: &mut TestApp
                     assert!(icon.right() <= label.origin.x);
                     assert!(label.size.width > px(0.));
                     assert!(label.right() <= row.right());
-                    assert!(row.right() <= px(240.));
+                    assert!(row.right() > px(240.));
                     for bounds in [arrow, icon, label] {
                         assert!(
                             bounds.origin.y >= row.origin.y,
@@ -208,4 +208,16 @@ fn tree_rows_keep_icons_and_long_names_aligned_inside_the_panel(cx: &mut TestApp
             .unwrap();
         }
     }
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let before = window.find(("tree-name", 0usize)).bounds().left();
+        window.scroll(
+            "project-tree",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(-200.), px(0.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find(("tree-name", 0usize)).bounds().left() < before);
+    })
+    .unwrap();
 }

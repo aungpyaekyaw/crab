@@ -2,9 +2,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
-        ActiveTheme, IconName, Sizable,
+        IconName, Sizable,
         button::{Button, ButtonVariants},
-        label::Label,
         tab::{Tab, TabBar},
         v_flex,
     },
@@ -30,7 +29,6 @@ struct OpenTab {
 pub(crate) struct EditorArea {
     tabs: Vec<OpenTab>,
     active: Option<usize>,
-    error: Option<String>,
     locked_root: Option<PathBuf>,
 }
 
@@ -103,7 +101,6 @@ impl EditorArea {
         });
         match result {
             Ok(index) => {
-                self.error = None;
                 let locked = self.locked_root.as_ref().is_some_and(|root| {
                     self.tabs[index]
                         .document
@@ -120,7 +117,14 @@ impl EditorArea {
                     .update(cx, |input, cx| input.set_readonly(locked, cx));
                 self.select(index, window, cx);
             }
-            Err(error) => self.error = Some(format!("Could not open {}: {error}", path.display())),
+            Err(error) => crate::editor_log::record(
+                crate::editor_log::Entry {
+                    source: "Open file",
+                    path: path.to_path_buf(),
+                    message: format!("Could not open {}: {error}", path.display()),
+                },
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -180,7 +184,9 @@ impl EditorArea {
                         document.error = None;
                     }
                     Err(error) => {
-                        document.error = Some(format!("Could not reload changed file: {error}"))
+                        let message = format!("Could not reload changed file: {error}");
+                        document.log_error("Reload", message.clone(), cx);
+                        document.error = Some(message);
                     }
                 }
                 cx.notify();
@@ -258,14 +264,6 @@ impl Render for EditorArea {
                         .on_click(
                             cx.listener(|this, index, window, cx| this.select(*index, window, cx)),
                         ),
-                )
-            })
-            .when_some(self.error.as_ref(), |area, error| {
-                area.child(
-                    Label::new(error.clone())
-                        .id("open-error")
-                        .p_2()
-                        .text_color(cx.theme().danger),
                 )
             })
             .when_some(self.active, |area, index| {

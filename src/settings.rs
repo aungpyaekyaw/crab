@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::PathBuf};
 
 mod dialog;
+mod paths;
 pub(crate) use dialog::{open, open_codex};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +99,7 @@ impl Default for CodexConfig {
 #[serde(default)]
 pub(crate) struct Config {
     pub node: String,
+    pub typescript_sdk: String,
     pub prettier: Tool,
     pub typescript: Tool,
     pub eslint: Tool,
@@ -108,6 +110,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             node: "node".into(),
+            typescript_sdk: String::new(),
             prettier: Tool::default(),
             typescript: Tool::default(),
             eslint: Tool::default(),
@@ -142,9 +145,14 @@ impl Config {
             !self.node.trim().is_empty(),
             "Enter the Node.js executable."
         );
-        for value in [&self.node, &self.codex.executable, &self.codex.model]
-            .into_iter()
-            .chain(Service::ALL.iter().map(|s| &self.tool(*s).command))
+        for value in [
+            &self.node,
+            &self.typescript_sdk,
+            &self.codex.executable,
+            &self.codex.model,
+        ]
+        .into_iter()
+        .chain(Service::ALL.iter().map(|s| &self.tool(*s).command))
         {
             anyhow::ensure!(
                 !value.contains(['\0', '\n', '\r']),

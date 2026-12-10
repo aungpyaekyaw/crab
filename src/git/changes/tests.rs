@@ -14,6 +14,49 @@ struct Review {
     diff: Entity<ChangeView>,
     _subscription: Subscription,
 }
+
+#[gpui_kit::test]
+fn commit_panel_scrolls_full_paths_horizontally(cx: &mut TestAppContext) {
+    let name =
+        "src/a-very-long-directory-name/a-very-long-component-file-name-with-unicode-한글.tsx";
+    cx.update(gpui_kit::init);
+    let handle = cx.open_window(size(px(240.), px(500.)), |window, cx| {
+        let panel = cx.new(|_| {
+            let mut panel = CommitPanel::new();
+            panel.status = Some(data::Status {
+                root: std::env::temp_dir(),
+                changes: vec![data::Change {
+                    path: name.into(),
+                    previous: None,
+                    status: 'M',
+                    group: Group::Unstaged,
+                    conflict: false,
+                }],
+            });
+            panel
+        });
+        Root::new(panel, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let before = window.find_by_label(&format!("Unstaged: {name}")).bounds();
+        assert!(before.right() > px(240.));
+        window.scroll(
+            "changed-files",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(-250.), px(0.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(
+            window
+                .find_by_label(&format!("Unstaged: {name}"))
+                .bounds()
+                .left()
+                < before.left()
+        );
+    })
+    .unwrap();
+}
 impl Render for Review {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         h_flex()

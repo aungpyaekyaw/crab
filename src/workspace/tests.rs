@@ -8,6 +8,32 @@ use gpui_kit::{
 };
 
 #[gpui_kit::test]
+fn project_and_commit_share_a_draggable_sidebar(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, point, test::TestEventExt};
+    cx.update(gpui_kit::init);
+    let handle = cx.open_window(size(px(1000.), px(700.)), |window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let edge = window.find("project-panel").bounds().right();
+        let start = point(edge, px(180.));
+        let end = point(edge + px(120.), px(180.));
+        window.pointer_down(start, MouseButton::Left, cx);
+        window.pointer_move(end, Some(MouseButton::Left), cx);
+        window.pointer_up(end, MouseButton::Left, cx);
+        window.render_frame(cx);
+        let width = window.find("project-panel").bounds().size.width;
+        assert!(width > px(300.), "{width:?}");
+        window.within("sidebar-tabs").click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("commit-panel").bounds().size.width, width);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn codex_sidebar_fits_and_can_be_hidden(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let handle = cx.add_window(|window, cx| {
@@ -45,6 +71,46 @@ fn codex_sidebar_fits_and_can_be_hidden(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn codex_sidebar_can_be_resized_and_keeps_its_width_when_reopened(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, point, test::TestEventExt};
+    cx.update(gpui_kit::init);
+    let handle = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(crate::menu::ShowCodex), cx);
+    })
+    .unwrap();
+    let width = cx
+        .update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let panel = window.find("codex-panel").bounds();
+            let start = point(panel.left(), px(180.));
+            let end = point(panel.left() - px(100.), px(180.));
+            window.pointer_down(start, MouseButton::Left, cx);
+            window.pointer_move(end, Some(MouseButton::Left), cx);
+            window.pointer_up(end, MouseButton::Left, cx);
+            window.render_frame(cx);
+            let width = window.find("codex-panel").bounds().size.width;
+            assert!(width > panel.size.width + px(80.), "{width:?}");
+            window.click("codex-close", cx);
+            width
+        })
+        .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.dispatch_action(Box::new(crate::menu::ShowCodex), cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("codex-panel").bounds().size.width, width);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn workspace_fills_the_window_after_resize(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let handle = cx.add_window(|window, cx| {
@@ -62,7 +128,7 @@ fn workspace_fills_the_window_after_resize(cx: &mut TestAppContext) {
             let panel = window.find("project-panel").bounds();
             let editor = window.find("editor-area").bounds();
             assert_eq!(panel.origin.x, workspace.bounds().origin.x);
-            assert_eq!(panel.size.width, px(240.));
+            assert!(panel.size.width >= px(160.) && panel.size.width <= px(600.));
             assert_eq!(editor.origin.x, panel.right());
             assert_eq!(editor.right(), workspace.bounds().right());
             let terminal = window.find("terminal-dock").bounds();
@@ -265,7 +331,7 @@ fn nested_project_file_opens_editor_and_window_blur_saves_without_losing_conflic
     assert_eq!(fs::read_to_string(&path).unwrap(), "external edit");
     cx.update(|window, cx| {
         window.render_frame(cx);
-        assert!(window.find("save-error").visible());
+        assert!(window.find(("editor-log-message", 0usize)).visible());
     });
     fs::write(&path, "saved on window blur").unwrap();
     assert!(cx.simulate_close());
@@ -293,4 +359,107 @@ fn nested_project_file_opens_editor_and_window_blur_saves_without_losing_conflic
     assert!(cx.did_prompt_for_paths());
     cx.simulate_path_prompt_response(|_| None);
     cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn editor_errors_open_the_log_and_survive_switching_tabs(cx: &mut TestAppContext) {
+    let directory = crate::test_support::TestDirectory::new();
+    cx.update(gpui_kit::init);
+    let mut workspace = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        workspace = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let workspace = workspace.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        workspace.read(cx).editor.clone().update(cx, |editor, cx| {
+            editor.open_file(&directory.0.join("missing.txt"), window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("editor-log").visible());
+        assert!(window.try_find("open-error").is_none());
+        assert!(
+            window
+                .find(("editor-log-message", 0usize))
+                .value()
+                .unwrap()
+                .contains("missing.txt")
+        );
+        window.within("tool-tabs").click(0usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("terminal-dock").visible());
+        window.within("tool-tabs").click(2usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("editor-log-message", 0usize)).visible());
+        window.click("clear-editor-log", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("editor-log").visible());
+        assert!(
+            cx.global::<crate::editor_log::EditorLog>()
+                .entries
+                .is_empty()
+        );
+        assert!(window.try_find(("editor-log-message", 0usize)).is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn language_service_startup_errors_reach_the_bottom_log(cx: &mut TestAppContext) {
+    use crate::settings::Settings;
+    let directory = crate::test_support::TestDirectory::new();
+    let path = directory.0.join("example.ts");
+    std::fs::write(&path, "const a = 1;").unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::language_services::init(cx);
+        let mut settings = Settings::load(directory.0.join("settings.json"));
+        settings.config.typescript.command =
+            directory.0.join("missing-server").display().to_string();
+        settings.config.eslint.enabled = false;
+        settings.config.tailwind.enabled = false;
+        cx.set_global(settings);
+    });
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        view.read(cx)
+            .editor
+            .clone()
+            .update(cx, |editor, cx| editor.open_file(&path, window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let log = cx.global::<crate::editor_log::EditorLog>();
+        assert_eq!(log.entries.len(), 1);
+        assert_eq!(log.entries[0].source, "TypeScript");
+        assert!(window.find("editor-log").visible());
+        assert!(
+            window
+                .find(("editor-log-message", 0usize))
+                .value()
+                .unwrap()
+                .contains("Could not start TypeScript")
+        );
+        assert!(window.try_find("language-service-status").is_none());
+    })
+    .unwrap();
 }

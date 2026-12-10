@@ -10,9 +10,11 @@ actions!(
     tiny_editor,
     [
         OpenDirectory,
+        NewWindow,
         SaveFile,
         Quit,
         ShowGitLog,
+        ShowEditorLog,
         ShowCommitPanel,
         ShowSettings,
         ShowCodex,
@@ -22,6 +24,15 @@ actions!(
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-n"
+            } else {
+                "ctrl-shift-n"
+            },
+            NewWindow,
+            None,
+        ),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-shift-i"
@@ -99,12 +110,14 @@ pub(crate) fn init(cx: &mut App) {
             MenuItem::action("Quit Tiny Editor", Quit),
         ]),
         Menu::new("File").items([
-            MenuItem::action("Open Directory…", OpenDirectory),
+            MenuItem::action("New Window", NewWindow),
+            MenuItem::action("Open Project", OpenDirectory),
             MenuItem::action("Save", SaveFile),
             MenuItem::action("Format Document", FormatDocument),
         ]),
         Menu::new("View").items([
             MenuItem::action("Git Log", ShowGitLog),
+            MenuItem::action("Editor Log", ShowEditorLog),
             MenuItem::action("Commit", ShowCommitPanel),
             MenuItem::action("Codex", ShowCodex),
         ]),
@@ -133,7 +146,8 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
                 .ghost()
                 .label("File")
                 .dropdown_menu(|menu, _, _| {
-                    menu.menu("Open Project", Box::new(OpenDirectory))
+                    menu.menu("New Window", Box::new(NewWindow))
+                        .menu("Open Project", Box::new(OpenDirectory))
                         .menu("Save", Box::new(SaveFile))
                         .menu("Format Document", Box::new(FormatDocument))
                 }),
@@ -144,6 +158,7 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
                 .label("View")
                 .dropdown_menu(|menu, _, _| {
                     menu.menu("Git Log", Box::new(ShowGitLog))
+                        .menu("Editor Log", Box::new(ShowEditorLog))
                         .menu("Commit", Box::new(ShowCommitPanel))
                         .menu("Codex", Box::new(ShowCodex))
                 }),

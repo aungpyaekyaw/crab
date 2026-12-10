@@ -25,6 +25,7 @@ for line in sys.stdin:
         result = {"data": [{"model": "test", "displayName": "Test model"}]}
     elif method == "thread/start":
         assert message["params"]["approvalPolicy"] == "on-request"
+        assert message["params"]["config"]["model_verbosity"] == "low"
         result = {"thread": {"id": "thread"}}
     elif method == "turn/start":
         event("turn/started", turn={"id": "turn", "status": "inProgress"})
