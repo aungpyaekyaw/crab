@@ -198,8 +198,13 @@ Click a file in the Project panel to open a tab. Opening it again selects the
 existing tab. Each tab keeps its own text, selection, and undo history. The editor
 supports multiline text, selection, clipboard operations, and undo/redo.
 Right-click a main editor tab to **Close All**, **Close Other Tabs**, **Close Tabs
-to the Left**, or **Close Tabs to the Right**. These actions include file and diff
-tabs, save edits before closing, and stop if a file cannot be saved.
+to the Left**, or **Close Tabs to the Right**. These actions apply within the
+clicked tab's pane, include file and diff tabs, save edits before closing, and
+stop if a file cannot be saved. **Split Right**, **Split Left**, **Split Top**, and
+**Split Bottom** move the clicked tab into a new pane on that side, preserving its
+buffer and undo history. Drag the divider to resize panes, or split again for a
+nested layout. Click a pane to direct newly opened files and editor commands to
+it. Closing a pane's last tab removes that pane.
 
 **Edit → Find…** (Cmd+F on macOS, Ctrl+F elsewhere) searches the active file.
 **Edit → Replace…** (Cmd+Option+F / Ctrl+H) adds Replace and Replace All. Each file

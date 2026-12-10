@@ -5,6 +5,7 @@ use gpui_kit::{
         IconName, Sizable,
         button::{Button, ButtonVariants},
         menu::PopupMenuItem,
+        resizable::{ResizablePanelGroup, resizable_panel},
         tab::{Tab, TabBar},
         v_flex,
     },
@@ -16,14 +17,17 @@ mod appearance;
 mod diagnostics;
 mod document;
 pub(crate) mod file;
+mod layout;
 
 pub(crate) use appearance::init;
 
 use crate::git::changes::{ChangeView, CloseDiff, DiffRequested};
 use document::Document;
 use file::TextFile;
+use layout::{PaneLayout, SplitDirection};
 
 struct OpenTab {
+    pane: usize,
     content: TabContent,
     _subscription: Subscription,
 }
@@ -61,6 +65,9 @@ pub(crate) struct EditorArea {
     tabs: Vec<OpenTab>,
     active: Option<usize>,
     locked_root: Option<PathBuf>,
+    layout: PaneLayout,
+    active_pane: usize,
+    next_pane: usize,
 }
 
 impl EditorArea {
@@ -195,6 +202,7 @@ impl EditorArea {
                 }
             });
         self.tabs.push(OpenTab {
+            pane: self.active_pane,
             content: TabContent::Diff(view),
             _subscription: subscription,
         });
@@ -226,6 +234,7 @@ impl EditorArea {
             let document = cx.new(|cx| Document::new(file, window, cx));
             let subscription = cx.observe(&document, |_, _, cx| cx.notify());
             self.tabs.push(OpenTab {
+                pane: self.active_pane,
                 content: TabContent::File(document),
                 _subscription: subscription,
             });
@@ -260,6 +269,8 @@ impl EditorArea {
             self.save_active(cx);
         }
         self.active = Some(index);
+        self.active_pane = self.tabs[index].pane;
+        self.layout.select(self.active_pane, self.tabs[index].id());
         match &self.tabs[index].content {
             TabContent::File(document) => {
                 document.update(cx, |document, cx| document.focus(window, cx))
@@ -291,6 +302,8 @@ impl EditorArea {
         }
         if let Some(index) = failed {
             self.active = Some(index);
+            self.active_pane = self.tabs[index].pane;
+            self.layout.select(self.active_pane, self.tabs[index].id());
             cx.notify();
         }
         failed.is_none()
@@ -338,9 +351,7 @@ impl EditorArea {
             tab.document()
                 .is_none_or(|document| document.read(cx).file.path != path)
         });
-        self.active = active
-            .and_then(|id| self.tabs.iter().position(|tab| tab.id() == id))
-            .or_else(|| (!self.tabs.is_empty()).then_some(0));
+        self.reconcile_panes(active);
         cx.notify();
     }
 
@@ -361,48 +372,143 @@ impl EditorArea {
             && !document.update(cx, |document, cx| document.save(cx))
         {
             self.active = Some(index);
+            self.active_pane = self.tabs[index].pane;
+            self.layout.select(self.active_pane, self.tabs[index].id());
             cx.notify();
             return;
         }
-        self.tabs.remove(index);
-        self.active = self.active.and_then(|active| {
-            if self.tabs.is_empty() {
-                None
-            } else {
-                Some(if active > index {
-                    active - 1
-                } else {
-                    active.min(self.tabs.len() - 1)
-                })
+        let active = self.active.and_then(|active| {
+            if active != index {
+                return Some(self.tabs[active].id());
             }
+            let pane = self.tabs[index].pane;
+            self.tabs[index + 1..]
+                .iter()
+                .find(|tab| tab.pane == pane)
+                .or_else(|| self.tabs[..index].iter().rev().find(|tab| tab.pane == pane))
+                .map(OpenTab::id)
         });
+        self.tabs.remove(index);
+        self.reconcile_panes(active);
         if let Some(active) = self.active {
             self.select(active, window, cx);
         }
         cx.notify();
     }
-}
 
-impl Render for EditorArea {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn reconcile_panes(&mut self, active: Option<EntityId>) {
+        self.layout = std::mem::take(&mut self.layout)
+            .retain(&self.tabs)
+            .unwrap_or_default();
+        self.active = active
+            .and_then(|id| self.tabs.iter().position(|tab| tab.id() == id))
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .position(|tab| tab.pane == self.active_pane)
+            })
+            .or_else(|| (!self.tabs.is_empty()).then_some(0));
+        self.active_pane = self.active.map_or(0, |index| self.tabs[index].pane);
+        if let Some(index) = self.active {
+            self.layout.select(self.active_pane, self.tabs[index].id());
+        }
+    }
+
+    fn split_tab(
+        &mut self,
+        id: EntityId,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id() == id) else {
+            return;
+        };
+        let source = self.tabs[index].pane;
+        self.next_pane += 1;
+        let target = self.next_pane;
+        self.tabs[index].pane = target;
+        let remaining = self
+            .tabs
+            .iter()
+            .find(|tab| tab.pane == source)
+            .map(OpenTab::id);
+        self.layout.split(source, target, id, remaining, direction);
+        self.select(index, window, cx);
+    }
+
+    fn render_layout(&self, layout: &PaneLayout, cx: &mut Context<Self>) -> AnyElement {
+        match layout {
+            PaneLayout::Pane { id, active } => self.render_pane(*id, *active, cx),
+            PaneLayout::Split { id, axis, children } => {
+                ResizablePanelGroup::new(("editor-split", *id))
+                    .axis(*axis)
+                    .children(children.iter().map(|child| {
+                        resizable_panel()
+                            .size_range(px(100.)..Pixels::MAX)
+                            .child(self.render_layout(child, cx))
+                    }))
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_pane(
+        &self,
+        pane: usize,
+        active: Option<EntityId>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let editor = cx.entity().downgrade();
+        let tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.pane == pane)
+            .collect();
+        let selected = tabs.iter().position(|(_, tab)| Some(tab.id()) == active);
         v_flex()
-            .id("editor-area")
+            .id(("editor-pane", pane))
             .test_support()
             .flex_1()
             .min_w_0()
-            .h_full()
-            .when(!self.tabs.is_empty(), |area| {
+            .min_h_0()
+            .size_full()
+            .capture_any_mouse_down(
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if event.button != MouseButton::Left || this.active_pane == pane {
+                        return;
+                    }
+                    this.save_active(cx);
+                    this.active_pane = pane;
+                    this.active =
+                        active.and_then(|id| this.tabs.iter().position(|tab| tab.id() == id));
+                    if this.active.is_none() {
+                        window.blur(cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .when(!tabs.is_empty(), |area| {
                 area.child(
                     TabBar::new("file-tabs")
-                        .selected_index(self.active.unwrap_or(0))
+                        .selected_index(selected.unwrap_or(0))
                         .max_width(px(220.))
                         .menu(true)
                         .context_menu(move |index, mut menu, _, cx| {
                             let Some(area) = editor.upgrade() else {
                                 return menu;
                             };
-                            let tabs: Vec<_> = area.read(cx).tabs.iter().map(OpenTab::id).collect();
+                            let tabs: Vec<_> = area
+                                .read(cx)
+                                .tabs
+                                .iter()
+                                .filter(|tab| tab.pane == pane)
+                                .map(OpenTab::id)
+                                .collect();
+                            let Some(&clicked) = tabs.get(index) else {
+                                return menu;
+                            };
                             for (label, targets) in [
                                 ("Close All", tabs.clone()),
                                 (
@@ -427,9 +533,26 @@ impl Render for EditorArea {
                                         }),
                                 );
                             }
+                            menu = menu.separator();
+                            for (label, direction) in [
+                                ("Split Right", SplitDirection::Right),
+                                ("Split Left", SplitDirection::Left),
+                                ("Split Top", SplitDirection::Top),
+                                ("Split Bottom", SplitDirection::Bottom),
+                            ] {
+                                let editor = editor.clone();
+                                menu = menu.item(PopupMenuItem::new(label).on_click(
+                                    move |_, window, cx| {
+                                        let _ = editor.update(cx, |this, cx| {
+                                            this.split_tab(clicked, direction, window, cx);
+                                        });
+                                    },
+                                ));
+                            }
                             menu
                         })
-                        .children(self.tabs.iter().enumerate().map(|(index, tab)| {
+                        .children(tabs.iter().map(|(index, tab)| {
+                            let index = *index;
                             let (name, label) = match &tab.content {
                                 TabContent::File(document) => {
                                     let document = document.read(cx);
@@ -461,22 +584,45 @@ impl Render for EditorArea {
                                     })),
                             )
                         }))
-                        .on_click(
-                            cx.listener(|this, index, window, cx| this.select(*index, window, cx)),
-                        ),
+                        .on_click(cx.listener(move |this, index: &usize, window, cx| {
+                            if let Some(index) = this
+                                .tabs
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, tab)| tab.pane == pane)
+                                .nth(*index)
+                                .map(|(index, _)| index)
+                            {
+                                this.select(index, window, cx);
+                            }
+                        })),
                 )
             })
-            .when_some(self.active, |area, index| {
+            .when_some(selected, |area, selected| {
                 area.child(
                     div()
                         .flex_1()
                         .min_h_0()
-                        .child(match &self.tabs[index].content {
+                        .child(match &tabs[selected].1.content {
                             TabContent::File(document) => document.clone().into_any_element(),
                             TabContent::Diff(view) => view.clone().into_any_element(),
                         }),
                 )
             })
+            .into_any_element()
+    }
+}
+
+impl Render for EditorArea {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("editor-area")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .size_full()
+            .child(self.render_layout(&self.layout, cx))
     }
 }
 

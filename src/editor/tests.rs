@@ -796,3 +796,236 @@ fn diff_tabs_preserve_save_failures_and_patch_review_is_readonly(cx: &mut TestAp
     .unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "unsaved");
 }
+
+#[gpui_kit::test]
+fn split_menu_moves_clicked_tab_in_each_direction_and_keeps_its_buffer(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px};
+
+    let directory = TestDirectory::new();
+    let first = directory.0.join("first.txt");
+    let second = directory.0.join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    cx.update(gpui_kit::init);
+    for (action, label) in ["Split Right", "Split Left", "Split Top", "Split Bottom"]
+        .iter()
+        .enumerate()
+    {
+        let mut editor = None;
+        let handle = cx.add_window(|window, cx| {
+            let view = cx.new(|_| EditorArea::default());
+            editor = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let editor = editor.unwrap();
+        let original = cx
+            .update_window(handle.into(), |_, window, cx| {
+                editor.update(cx, |editor, cx| {
+                    editor.open_file(&first, window, cx);
+                    editor.open_file(&second, window, cx);
+                    let document = editor.tabs[0].document().unwrap().clone();
+                    document
+                        .read(cx)
+                        .input
+                        .clone()
+                        .update(cx, |input, cx| input.set_value("unsaved", window, cx));
+                    document.entity_id()
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.within("file-tabs").right_click(0usize, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.within("popup-menu").find(action + 5).label(),
+                Some(*label)
+            );
+            window.within("popup-menu").click(action + 5, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            editor.read_with(cx, |editor, cx| {
+                assert_eq!(editor.tabs.len(), 2);
+                assert_eq!(editor.tabs[0].id(), original);
+                assert_eq!(editor.tabs[0].pane, 1);
+                assert_eq!(editor.active, Some(0));
+                assert_eq!(editor.active_path(cx), Some(first.canonicalize().unwrap()));
+                let document = editor.tabs[0].document().unwrap().read(cx);
+                assert_eq!(document.input.read(cx).value().as_ref(), "unsaved");
+            });
+            let source = window.find(("editor-pane", 0usize)).bounds();
+            let target = window.find(("editor-pane", 1usize)).bounds();
+            assert!(source.size.width > px(0.) && source.size.height > px(0.));
+            assert!(target.size.width > px(0.) && target.size.height > px(0.));
+            match action {
+                0 => assert!(source.right() <= target.left()),
+                1 => assert!(target.right() <= source.left()),
+                2 => assert!(target.bottom() <= source.top()),
+                3 => assert!(source.bottom() <= target.top()),
+                _ => unreachable!(),
+            }
+            // Clicking inside the other editor must route commands and new tabs to it.
+            window.click_at(("editor-pane", 0usize), point(px(60.), px(80.)), cx);
+            assert_eq!(editor.read(cx).active_pane, 0);
+            assert_eq!(
+                editor.read(cx).active_path(cx),
+                Some(second.canonicalize().unwrap())
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.close(0, window, cx);
+                assert_eq!(editor.tabs.len(), 1);
+                assert!(matches!(
+                    editor.layout,
+                    super::PaneLayout::Pane { id: 0, .. }
+                ));
+                assert_eq!(editor.active_path(cx), Some(second.canonicalize().unwrap()));
+            });
+            window.render_frame(cx);
+            assert!(window.try_find(("editor-pane", 1usize)).is_none());
+        })
+        .unwrap();
+        assert_eq!(fs::read_to_string(&first).unwrap(), "unsaved");
+        fs::write(&first, "first").unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn nested_splits_keep_close_actions_local_and_preserve_failed_saves(cx: &mut TestAppContext) {
+    use super::{PaneLayout, SplitDirection};
+    let directory = TestDirectory::new();
+    let first = directory.0.join("first.txt");
+    let second = directory.0.join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_file(&first, window, cx);
+            editor.open_file(&second, window, cx);
+            editor.split_tab(editor.tabs[1].id(), SplitDirection::Right, window, cx);
+            editor.open_patch("Review", "", window, cx);
+            assert_eq!(editor.tabs[2].pane, 1);
+            editor.split_tab(editor.tabs[2].id(), SplitDirection::Bottom, window, cx);
+            assert_eq!(editor.tabs[2].pane, 2);
+            editor.tabs[1]
+                .document()
+                .unwrap()
+                .read(cx)
+                .input
+                .clone()
+                .update(cx, |input, cx| input.set_value("edited", window, cx));
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    fs::write(&second, "external").unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.close(1, window, cx);
+            assert_eq!(editor.tabs.len(), 3);
+            assert_eq!(editor.active_pane, 1);
+            assert_eq!(editor.active_path(cx), Some(second.canonicalize().unwrap()));
+            assert!(editor.tabs[1].document().unwrap().read(cx).dirty);
+        });
+        window.render_frame(cx);
+        window
+            .within(("editor-pane", 2usize))
+            .within("file-tabs")
+            .right_click(0usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.within("popup-menu").click(0usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, _, cx| {
+        editor.update(cx, |editor, cx| {
+            assert_eq!(editor.tabs.len(), 2);
+            let PaneLayout::Split { children, .. } = &editor.layout else {
+                panic!("outer split should survive")
+            };
+            assert!(matches!(*children[0], PaneLayout::Pane { id: 0, .. }));
+            assert!(matches!(*children[1], PaneLayout::Pane { id: 1, .. }));
+            fs::write(&second, "second").unwrap();
+            assert!(editor.save_all(cx));
+            editor.forget_deleted_file(&second.canonicalize().unwrap(), cx);
+            assert_eq!(editor.tabs.len(), 1);
+            assert!(matches!(editor.layout, PaneLayout::Pane { id: 0, .. }));
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn splitting_the_only_tab_leaves_a_pane_that_can_open_files(cx: &mut TestAppContext) {
+    use super::{PaneLayout, SplitDirection};
+    let directory = TestDirectory::new();
+    let first = directory.0.join("first.txt");
+    let second = directory.0.join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_file(&first, window, cx);
+            editor.split_tab(editor.tabs[0].id(), SplitDirection::Left, window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("editor-pane", 0usize), cx);
+        editor.update(cx, |editor, cx| {
+            assert_eq!(editor.active_pane, 0);
+            assert!(editor.active.is_none());
+            editor.open_file(&second, window, cx);
+            assert_eq!(editor.tabs[1].pane, 0);
+            // Reopening an existing file selects its original pane.
+            editor.open_file(&first, window, cx);
+            assert_eq!(editor.active_pane, 1);
+            let tabs: Vec<_> = editor.tabs.iter().map(super::OpenTab::id).collect();
+            editor.close_tabs(&tabs, window, cx);
+            assert!(editor.tabs.is_empty());
+            assert!(matches!(
+                editor.layout,
+                PaneLayout::Pane {
+                    id: 0,
+                    active: None
+                }
+            ));
+            editor.open_file(&second, window, cx);
+            assert_eq!(editor.tabs[0].pane, 0);
+        });
+    })
+    .unwrap();
+}
