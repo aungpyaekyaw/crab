@@ -1,8 +1,10 @@
 mod app;
 mod editor;
 mod git;
+mod language_services;
 mod menu;
 mod project;
+mod settings;
 mod terminal;
 mod workspace;
 

@@ -34,6 +34,13 @@ pub(crate) struct EditorArea {
 }
 
 impl EditorArea {
+    pub(crate) fn format_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.active {
+            self.tabs[index]
+                .document
+                .update(cx, |document, cx| document.format(window, cx));
+        }
+    }
     pub(crate) fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let result = path.canonicalize().and_then(|path| {
             if let Some(index) = self

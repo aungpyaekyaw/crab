@@ -112,8 +112,49 @@ also checked against WebStorm 2026.3.0.1's bundled scheme; see its
 [color scheme documentation](https://www.jetbrains.com/help/webstorm/configuring-colors-and-fonts.html).
 The font is [JetBrains Mono v2.304](https://github.com/JetBrains/JetBrainsMono/tree/v2.304),
 distributed with its SIL Open Font License in `assets/fonts/OFL.txt`.
-This matches the syntax palette; WebStorm's project-aware semantic coloring,
-inspections, and completion require a language service and are not implemented.
+This matches the syntax palette; project-aware semantic coloring is not implemented.
+
+### Language services and settings
+
+Open **Tiny Editor → Settings…** (Cmd+, on macOS, Ctrl+, elsewhere).
+The sidebar's **Language Services** chevron expands **Prettier**, **TypeScript**,
+**ESLint**, and **Tailwind CSS**. Each page has an enable switch and an optional
+executable path; the Node.js executable is shared. **Save** persists settings and
+restarts services for open files. **Cancel** discards changes.
+
+JavaScript, JSX, TypeScript, and TSX files get TypeScript and Tailwind completions
+and hover documentation, plus inline diagnostics from TypeScript, ESLint, and
+Tailwind. Type to see suggestions or press Ctrl+Space. **File → Format Document**
+(Alt+Shift+F) runs Prettier with the current buffer and the file's project configuration.
+Formatting is undoable and refuses to replace edits made while Prettier was running.
+It follows the editor's normal save behavior; there is no format-on-save option yet.
+
+Install Node.js and the tools in the project you are editing, for example:
+
+```sh
+npm install --save-dev typescript typescript-language-server prettier eslint vscode-langservers-extracted @tailwindcss/language-server
+```
+
+Use your project's existing TypeScript, ESLint, and Tailwind versions and configuration.
+Tailwind also needs the project's `tailwindcss` package and its CSS entry point/config;
+ESLint needs an `eslint.config.*` file (and the appropriate TypeScript parser/plugin
+to lint TS/TSX). Tiny Editor looks in the nearest project's and its ancestors'
+`node_modules`, then PATH; it never downloads tools automatically. TypeScript 7+
+uses its native LSP server; older TypeScript uses `typescript-language-server`.
+Prettier uses its CLI because it is a formatter, not an LSP server.
+
+For a GUI-launched app that cannot find Node.js, set its absolute executable path
+in Settings. Tool overrides accept executable paths or `.js`/`.mjs`/`.cjs` entry
+files without shell arguments. JavaScript entry files run with the configured Node.js.
+Service status and startup errors appear below the editor and on the corresponding
+settings page; save Settings to retry after installing or repairing a tool.
+Tools and project configurations execute locally, so open projects you trust.
+
+Settings are stored in the OS config directory: `~/Library/Application Support/tiny-editor/settings.json`
+on macOS, `$XDG_CONFIG_HOME/tiny-editor/settings.json` (normally `~/.config`) on Linux,
+and `%APPDATA%\tiny-editor\settings.json` on Windows. Malformed or externally changed
+settings files are preserved and reported instead of overwritten.
+This first integration does not include rename, go-to-definition, or ESLint quick fixes.
 
 Edits autosave when the editor loses focus, including tab switches and leaving
 the app window. **File → Save** (Cmd+S on macOS, Ctrl+S elsewhere) also saves the
@@ -144,6 +185,9 @@ operations; for other external changes, reopen the project directory.
 - `src/editor/document.rs`: text editor state, dirty indicators, and save-on-blur handling.
 - `src/editor/appearance.rs`: bundled font, editor palette, and JS/TS/TSX grammar setup.
 - `src/editor/file.rs`: text-file validation and atomic saves with conflict checks.
+- `src/settings.rs` and `src/settings/dialog.rs`: persisted language-service settings and dialog.
+- `src/language_services/`: shared LSP processes, document synchronization, completion/hover,
+  diagnostics, UTF-16 conversion, and Prettier formatting.
 - `src/project/panel.rs`: project-panel state, directory picker, background loading, and rendering.
 - `src/project/tree.rs`: lazy folder expansion, tree navigation, and nested file selection.
 - `src/project/directory.rs`: filesystem reads and entry sorting, independent of the UI.
@@ -176,3 +220,17 @@ resuming a merge, and refreshing editor buffers and project files.
 Change-view tests cover staged/unstaged snapshots, untracked files, renames,
 deletions, unborn branches, binary rejection, stale selections, split rendering,
 and resolver line colors.
+
+Language-service tests cover protocol framing, Unicode positions, settings navigation,
+cancel/save, and protection of external settings changes. To run the optional test
+against real npm tools in an isolated, disposable demo directory:
+
+```sh
+npm install --prefix target/lsp-demo --no-audit --no-fund typescript typescript-language-server @tailwindcss/language-server tailwindcss prettier eslint@9 vscode-langservers-extracted
+cargo test -p tiny-editor language_services::tests::real_ -- --ignored
+```
+
+These tests write sample files/configurations only under `target/lsp-demo` and check
+completion through the editor popup, diagnostics after an unsaved edit, Tailwind hover,
+and Prettier output. Close demo files in the editor before rerunning the tests.
+Open that directory in the editor to try the services interactively.

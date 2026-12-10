@@ -13,6 +13,7 @@ pub(crate) fn run() {
             init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
             crate::editor::init(cx);
+            crate::settings::init(cx);
             cx.set_window_appearance(Some(WindowAppearance::Dark));
             menu::init(cx);
 

@@ -8,6 +8,61 @@ use gpui_kit::{
 use std::fs;
 
 #[gpui_kit::test]
+fn formatting_is_undoable_and_preserves_newer_edits(cx: &mut TestAppContext) {
+    use super::{document::Document, file::TextFile};
+    let directory = TestDirectory::new();
+    let path = directory.0.join("format.txt");
+    let before = "const item={name:'Ada'}";
+    let formatted = "const item = { name: \"Ada\" };\n";
+    fs::write(&path, before).unwrap();
+    cx.update(gpui_kit::init);
+    let mut document = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| Document::new(TextFile::open(&path).unwrap(), window, cx));
+        document = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let document = document.unwrap();
+    cx.update_window(handle.into(), |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        document.update(cx, |doc, cx| {
+            doc.focus(window, cx);
+            doc.apply_format(before, Ok(formatted.into()), window, cx);
+        });
+        window.render_frame(cx);
+        let input = document.read(cx).input.clone();
+        assert_eq!(input.read(cx).value().as_ref(), formatted);
+        assert!(document.read(cx).dirty);
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-z"
+            } else {
+                "ctrl-z"
+            },
+            cx,
+        );
+        assert_eq!(input.read(cx).value().as_ref(), before);
+        input.update(cx, |input, cx| input.set_value("newer edit", window, cx));
+        document.update(cx, |doc, cx| {
+            doc.apply_format(before, Ok(formatted.into()), window, cx)
+        });
+        assert_eq!(input.read(cx).value().as_ref(), "newer edit");
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("format-error")
+                .value()
+                .unwrap()
+                .contains("changed while formatting")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn web_languages_use_webstorm_colors_and_keep_highlighting_after_edits(cx: &mut TestAppContext) {
     use gpui_kit::{
         component::{ActiveTheme, highlighter::SyntaxHighlighter},

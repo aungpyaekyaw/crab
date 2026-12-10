@@ -8,11 +8,34 @@ use gpui_kit::*;
 
 actions!(
     tiny_editor,
-    [OpenDirectory, SaveFile, Quit, ShowGitLog, ShowCommitPanel]
+    [
+        OpenDirectory,
+        SaveFile,
+        Quit,
+        ShowGitLog,
+        ShowCommitPanel,
+        ShowSettings,
+        FormatDocument
+    ]
 );
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-,"
+            } else {
+                "ctrl-,"
+            },
+            ShowSettings,
+            None,
+        ),
+        KeyBinding::new("alt-shift-f", FormatDocument, None),
+        KeyBinding::new(
+            "ctrl-space",
+            gpui_kit::component::input::ShowCompletions,
+            Some("Input && mode == editor"),
+        ),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-0"
@@ -60,10 +83,15 @@ pub(crate) fn init(cx: &mut App) {
         ),
     ]);
     cx.set_menus([
-        Menu::new("Tiny Editor").items([MenuItem::action("Quit Tiny Editor", Quit)]),
+        Menu::new("Tiny Editor").items([
+            MenuItem::action("Settings…", ShowSettings),
+            MenuItem::separator(),
+            MenuItem::action("Quit Tiny Editor", Quit),
+        ]),
         Menu::new("File").items([
             MenuItem::action("Open Directory…", OpenDirectory),
             MenuItem::action("Save", SaveFile),
+            MenuItem::action("Format Document", FormatDocument),
         ]),
         Menu::new("View").items([
             MenuItem::action("Git Log", ShowGitLog),
@@ -81,12 +109,22 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
         .border_b_1()
         .border_color(cx.theme().border)
         .child(
+            Button::new("app-menu")
+                .ghost()
+                .label("Tiny Editor")
+                .dropdown_menu(|menu, _, _| {
+                    menu.menu("Settings…", Box::new(ShowSettings))
+                        .menu("Quit", Box::new(Quit))
+                }),
+        )
+        .child(
             Button::new("file-menu")
                 .ghost()
                 .label("File")
                 .dropdown_menu(|menu, _, _| {
                     menu.menu("Open Directory…", Box::new(OpenDirectory))
                         .menu("Save", Box::new(SaveFile))
+                        .menu("Format Document", Box::new(FormatDocument))
                 }),
         )
         .child(

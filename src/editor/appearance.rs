@@ -48,7 +48,7 @@ pub(super) fn language(path: &Path) -> &'static str {
 }
 
 fn register_languages() {
-    // shortcut: syntax-only colors; add a language service for symbol-aware styling.
+    // shortcut: syntax colors only; semantic-token coloring can be layered on later.
     static REGISTER: Once = Once::new();
     REGISTER.call_once(|| {
         let registry = LanguageRegistry::singleton();

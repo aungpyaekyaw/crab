@@ -14,7 +14,9 @@ use crate::{
         GitLog, MergeRequest, RepositoryChanged,
         changes::{ChangeView, CloseDiff, CommitPanel, DiffRequested},
     },
-    menu::{OpenDirectory, Quit, SaveFile, ShowCommitPanel, ShowGitLog},
+    menu::{
+        FormatDocument, OpenDirectory, Quit, SaveFile, ShowCommitPanel, ShowGitLog, ShowSettings,
+    },
     project::{DirectoryOpened, FileSelected, ProjectPanel},
     terminal::TerminalDock,
 };
@@ -202,6 +204,15 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::show_git_log))
             .on_action(cx.listener(Self::show_commit_panel))
+            .on_action(
+                cx.listener(|_, _: &ShowSettings, window, cx| crate::settings::open(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FormatDocument, window, cx| {
+                if !this.diff_visible {
+                    this.editor
+                        .update(cx, |editor, cx| editor.format_active(window, cx));
+                }
+            }))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground);
