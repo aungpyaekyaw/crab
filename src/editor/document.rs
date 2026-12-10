@@ -1,7 +1,7 @@
 use gpui_kit::{
     component::{
         ActiveTheme,
-        input::{Editor, EditorState, InputEvent},
+        input::{Editor, EditorState, GutterStyle, InputEvent},
         label::Label,
         v_flex,
     },
@@ -23,6 +23,7 @@ impl Document {
     pub(super) fn new(file: TextFile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
             EditorState::new(window, cx)
+                .language(super::appearance::language(&file.path))
                 .default_value(file.text.clone())
                 .line_number(true)
         });
@@ -85,6 +86,15 @@ impl Render for Document {
             .child(
                 Editor::new(&self.input)
                     .aria_label("File contents")
+                    .font_family("JetBrains Mono")
+                    .text_size(px(14.))
+                    .line_height(relative(1.2))
+                    .text_color(rgb(0xbcbec4))
+                    .gutter_style(
+                        GutterStyle::default()
+                            .with_line_number_color(rgb(0x4b5059).into())
+                            .with_active_line_number_color(rgb(0xa1a3ab).into()),
+                    )
                     .bordered(false)
                     .size_full(),
             )

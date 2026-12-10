@@ -8,6 +8,113 @@ use gpui_kit::{
 use std::fs;
 
 #[gpui_kit::test]
+fn web_languages_use_webstorm_colors_and_keep_highlighting_after_edits(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        component::{ActiveTheme, highlighter::SyntaxHighlighter},
+        rgb,
+    };
+    let directory = TestDirectory::new();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        super::init(cx);
+    });
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    for (name, language, source) in [
+        (
+            "sample.js",
+            "javascript",
+            include_str!("fixtures/sample.js"),
+        ),
+        (
+            "sample.ts",
+            "typescript",
+            include_str!("fixtures/sample.ts"),
+        ),
+        ("sample.tsx", "tsx", include_str!("fixtures/sample.tsx")),
+    ] {
+        let path = directory.0.join(name);
+        fs::write(&path, source).unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            editor.update(cx, |editor, cx| editor.open_file(&path, window, cx));
+            window.render_frame(cx);
+            let area = editor.read(cx);
+            let document = area.tabs[area.active.unwrap()].document.clone();
+            let input = document.read(cx).input.clone();
+            assert_eq!(input.read(cx).language_name(), language);
+            let mut highlighter = SyntaxHighlighter::new(language);
+            assert!(highlighter.update(None, input.read(cx).text(), None));
+            let theme = cx.theme().highlight_theme.clone();
+            let colors = highlighter.styles(&(0..source.len()), theme.as_ref());
+            for (token, hex) in [
+                ("//", 0x7a7e85),
+                ("const", 0xcf8e6d),
+                ("true", 0xcf8e6d),
+                ("42", 0x2aacb8),
+                ("Hello, editor!", 0x6aab73),
+                ("welcome", 0x56a8f5),
+                ("/**", 0x5f826b),
+            ] {
+                let offset = source.find(token).unwrap();
+                assert!(
+                    colors.iter().any(|(range, style)| range.contains(&offset)
+                        && style.color == Some(rgb(hex).into())),
+                    "{name}: {token} should use #{hex:x}; {colors:?}"
+                );
+            }
+            if language != "javascript" {
+                for token in ["interface", "string"] {
+                    let offset = source.find(token).unwrap();
+                    assert!(
+                        colors.iter().any(|(range, style)| range.contains(&offset)
+                            && style.color == Some(rgb(0xcf8e6d).into())),
+                        "{name}: {token}"
+                    );
+                }
+            }
+            if language == "tsx" {
+                for (token, color) in [("section", 0xd5b778), ("className", 0xbababa)] {
+                    let offset = source.find(token).unwrap();
+                    assert!(
+                        colors.iter().any(|(range, style)| range.contains(&offset)
+                            && style.color == Some(rgb(color).into())),
+                        "TSX: {token}"
+                    );
+                }
+            }
+            input.update(cx, |input, cx| {
+                input.set_value("const updated = 123;", window, cx)
+            });
+            window.render_frame(cx);
+            assert!(highlighter.update(None, input.read(cx).text(), None));
+            assert!(
+                highlighter
+                    .styles(&(0..20), theme.as_ref())
+                    .iter()
+                    .any(|(range, style)| range.contains(&16)
+                        && style.color == Some(rgb(0x2aacb8).into()))
+            );
+        })
+        .unwrap();
+    }
+    assert_eq!(
+        super::appearance::language(std::path::Path::new("notes.txt")),
+        "plain"
+    );
+    for extension in ["jsx", "mjs", "cjs"] {
+        assert_eq!(
+            super::appearance::language(std::path::Path::new(&format!("sample.{extension}"))),
+            "javascript"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn tabs_keep_buffers_and_save_on_blur_and_close(cx: &mut TestAppContext) {
     let directory = TestDirectory::new();
     let first = directory.0.join("first.txt");

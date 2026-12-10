@@ -12,8 +12,11 @@ use gpui_kit::{
     *,
 };
 
+mod appearance;
 mod document;
 pub(crate) mod file;
+
+pub(crate) use appearance::init;
 
 use document::Document;
 use file::TextFile;

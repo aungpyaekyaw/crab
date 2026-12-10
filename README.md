@@ -100,6 +100,21 @@ Click a file in the Project panel to open a tab. Opening it again selects the
 existing tab. Each tab keeps its own text, selection, and undo history. The editor
 supports multiline text, selection, clipboard operations, and undo/redo.
 
+The code editor uses bundled **JetBrains Mono** (14 px, 1.2 line height) and the
+WebStorm **Dark** palette: orange keywords, green strings, teal numbers, blue
+functions, purple properties, muted comments, and gold JSX tags. JavaScript
+(`.js`, `.jsx`, `.mjs`, `.cjs`), TypeScript (`.ts`, `.mts`, `.cts`), and TSX (`.tsx`)
+are detected by extension and highlighted with Tree-sitter as you edit. Other
+files remain plain text. Try the three samples in `src/editor/fixtures`.
+
+Colors come from JetBrains' [Dark scheme source](https://github.com/JetBrains/intellij-community/blob/master/platform/platform-resources/src/themes/expUI/expUI_darkScheme.xml),
+also checked against WebStorm 2026.3.0.1's bundled scheme; see its
+[color scheme documentation](https://www.jetbrains.com/help/webstorm/configuring-colors-and-fonts.html).
+The font is [JetBrains Mono v2.304](https://github.com/JetBrains/JetBrainsMono/tree/v2.304),
+distributed with its SIL Open Font License in `assets/fonts/OFL.txt`.
+This matches the syntax palette; WebStorm's project-aware semantic coloring,
+inspections, and completion require a language service and are not implemented.
+
 Edits autosave when the editor loses focus, including tab switches and leaving
 the app window. **File → Save** (Cmd+S on macOS, Ctrl+S elsewhere) also saves the
 active file. A dot beside the tab name marks unsaved changes. Closing a tab or
@@ -127,6 +142,7 @@ operations; for other external changes, reopen the project directory.
 - `scripts/create-merge-demo.py`: reproducible two-branch conflict repository.
 - `src/editor.rs`: tab management and active-document composition.
 - `src/editor/document.rs`: text editor state, dirty indicators, and save-on-blur handling.
+- `src/editor/appearance.rs`: bundled font, editor palette, and JS/TS/TSX grammar setup.
 - `src/editor/file.rs`: text-file validation and atomic saves with conflict checks.
 - `src/project/panel.rs`: project-panel state, directory picker, background loading, and rendering.
 - `src/project/tree.rs`: lazy folder expansion, tree navigation, and nested file selection.
