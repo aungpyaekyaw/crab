@@ -4,6 +4,16 @@ A Rust desktop editor built with [GPUI Kit](https://gpui-kit.com/).
 Open a directory from the File menu to list its entries in the left Project panel.
 The UI uses a dark theme with a tabbed text editor and a bottom terminal dock.
 
+Switch the left sidebar to **Commit** to see **Staged** filenames in blue and
+**Unstaged** filenames in red, including untracked files. **View → Commit** or
+Cmd+0 on macOS / Alt+0 elsewhere also opens it. A partially staged file appears
+in both groups. Click a file for a read-only side-by-side diff: staged changes
+compare **HEAD → Index**, and unstaged changes compare **Index → Working tree**.
+Deleted lines are red and added lines are green. **Close** returns to your editor
+tabs. The file list refreshes every two seconds while visible; use the diff's
+**Refresh** button after external edits. Binary files and submodules display an
+explanation instead of a text diff. Staging and committing still use Git in the terminal.
+
 The bottom **Git Log** tab shows a WebStorm-style commit graph for the opened
 project (or the app's working directory before opening one). **View → Git Log**
 and Cmd+9 on macOS / Alt+9 elsewhere open it. The log includes local and
@@ -28,7 +38,9 @@ completes automatically. Configure a Git user name and email before merging.
 When conflicts occur, the merge dialog lists every unresolved file. Click a file
 for a three-pane resolver: read-only **Current**, editable **Result**, and read-only
 **Incoming**. The result starts with Git's automatic merge, including conflict
-markers. **Use Block** accepts one side of the selected conflict while preserving
+markers. Deletions/current conflict lines are red; additions/incoming conflict
+lines are green. Result highlighting updates as you edit or accept a side.
+**Use Block** accepts one side of the selected conflict while preserving
 the rest; **Accept Left/Right** replaces the entire file. **Previous/Next** navigates
 remaining conflict blocks. You can also edit the result directly. **Apply & Stage**
 writes and stages that file only, and is unavailable while conflict markers remain.
@@ -108,8 +120,10 @@ operations; for other external changes, reopen the project directory.
 - `src/git/mod.rs`: Git log panel, background loading, commit selection, and details.
 - `src/git/history.rs`: read-only Git commands and commit/file parsing.
 - `src/git/graph.rs`: branch-lane layout for the commit graph.
+- `src/git/changes/`: Commit sidebar, Git status/snapshots, and split change viewer.
 - `src/git/merge.rs`: guarded merge operations, index snapshots, and conflict parsing.
 - `src/git/merge/dialog.rs`: conflict list and three-pane file resolver.
+- `src/git/merge/highlight.rs`: red/green line decorations for the resolver.
 - `scripts/create-merge-demo.py`: reproducible two-branch conflict repository.
 - `src/editor.rs`: tab management and active-document composition.
 - `src/editor/document.rs`: text editor state, dirty indicators, and save-on-blur handling.
@@ -143,3 +157,6 @@ refresh, project switching, narrow layouts, and accessibility rendering. Merge t
 exercise real conflicting and clean merges, dirty/stale-state rejection, external edits,
 custom conflict markers, deletion and binary cases, branch submenus, staged resolutions,
 resuming a merge, and refreshing editor buffers and project files.
+Change-view tests cover staged/unstaged snapshots, untracked files, renames,
+deletions, unborn branches, binary rejection, stale selections, split rendering,
+and resolver line colors.

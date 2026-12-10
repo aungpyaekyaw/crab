@@ -22,6 +22,7 @@ struct Resolver {
     block: usize,
     delete: bool,
     _subscription: Subscription,
+    highlights: super::highlight::Highlights,
 }
 
 pub(in crate::git) struct MergeDialog {
@@ -161,11 +162,15 @@ impl MergeDialog {
                         let ours = input(conflict.ours.clone().unwrap_or_default());
                         let theirs = input(conflict.theirs.clone().unwrap_or_default());
                         let result = input(conflict.working.clone().unwrap_or_default());
-                        let subscription = cx.subscribe(&result, |_, _, event: &InputEvent, cx| {
-                            if matches!(event, InputEvent::Change) {
-                                cx.notify();
-                            }
-                        });
+                        let highlights =
+                            super::highlight::Highlights::new(&ours, &result, &theirs, cx);
+                        let subscription =
+                            cx.subscribe(&result, |this, _, event: &InputEvent, cx| {
+                                if matches!(event, InputEvent::Change) {
+                                    this.update_highlights(cx);
+                                    cx.notify();
+                                }
+                            });
                         this.resolver = Some(Resolver {
                             conflict,
                             ours,
@@ -174,7 +179,9 @@ impl MergeDialog {
                             block: 0,
                             delete: false,
                             _subscription: subscription,
+                            highlights,
                         });
+                        this.update_highlights(cx);
                     }
                     Err(error) => this.error = Some(error),
                 }
@@ -182,6 +189,17 @@ impl MergeDialog {
             });
         })
         .detach();
+    }
+
+    fn update_highlights(&self, cx: &mut App) {
+        if let Some(resolver) = &self.resolver {
+            let ours = resolver.ours.read(cx).value();
+            let result = resolver.result.read(cx).value();
+            let theirs = resolver.theirs.read(cx).value();
+            resolver
+                .highlights
+                .update(&ours, &result, &theirs, resolver.conflict.marker_size, cx);
+        }
     }
 
     fn choose(
@@ -218,6 +236,7 @@ impl MergeDialog {
         resolver
             .result
             .update(cx, |input, cx| input.set_value(value, window, cx));
+        self.update_highlights(cx);
         cx.notify();
     }
 

@@ -1,4 +1,5 @@
 pub(super) mod dialog;
+mod highlight;
 
 use super::history::git;
 use crate::editor::file::TextFile;

@@ -11,6 +11,7 @@ resolver = "3"
 
 [dependencies]
 gpui-kit = "0.13.0"
+similar = "2.7.0"
 gpui-terminal = { path = "vendor/gpui-terminal" }
 
 [dev-dependencies]

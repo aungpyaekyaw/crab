@@ -10,8 +10,11 @@ use gpui_kit::{
 
 use crate::{
     editor::EditorArea,
-    git::{GitLog, MergeRequest, RepositoryChanged},
-    menu::{OpenDirectory, Quit, SaveFile, ShowGitLog},
+    git::{
+        GitLog, MergeRequest, RepositoryChanged,
+        changes::{ChangeView, CloseDiff, CommitPanel, DiffRequested},
+    },
+    menu::{OpenDirectory, Quit, SaveFile, ShowCommitPanel, ShowGitLog},
     project::{DirectoryOpened, FileSelected, ProjectPanel},
     terminal::TerminalDock,
 };
@@ -23,6 +26,10 @@ pub(crate) struct Workspace {
     terminal: Entity<TerminalDock>,
     git_log: Entity<GitLog>,
     git_visible: bool,
+    commit_panel: Entity<CommitPanel>,
+    change_view: Entity<ChangeView>,
+    commit_visible: bool,
+    diff_visible: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -34,7 +41,27 @@ impl Workspace {
         let editor = cx.new(|_| EditorArea::default());
         let terminal = cx.new(|cx| TerminalDock::new(window, cx));
         let git_log = cx.new(GitLog::new);
+        let commit_panel = cx.new(|_| CommitPanel::new());
+        let change_view = cx.new(ChangeView::new);
         let subscriptions = vec![
+            cx.subscribe_in(
+                &commit_panel,
+                window,
+                |this, _, request: &DiffRequested, _, cx| {
+                    if this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
+                        this.change_view
+                            .update(cx, |view, cx| view.open(request.clone(), cx));
+                        this.diff_visible = true;
+                    } else {
+                        this.diff_visible = false;
+                    }
+                    cx.notify();
+                },
+            ),
+            cx.subscribe(&change_view, |this, _, _: &CloseDiff, cx| {
+                this.diff_visible = false;
+                cx.notify();
+            }),
             cx.subscribe_in(
                 &git_log,
                 window,
@@ -62,11 +89,19 @@ impl Workspace {
                     });
                     this.project_panel
                         .update(cx, |panel, cx| panel.refresh_after_merge(&event.0, cx));
+                    this.commit_panel.update(cx, |panel, cx| panel.refresh(cx));
+                    if this.diff_visible {
+                        this.change_view.update(cx, |view, cx| view.refresh(cx));
+                    }
                 },
             ),
             cx.subscribe(&project_panel, |this, _, event: &DirectoryOpened, cx| {
+                this.diff_visible = false;
+                this.commit_panel
+                    .update(cx, |panel, cx| panel.set_directory(event.0.clone(), cx));
                 this.terminal
                     .update(cx, |terminal, _| terminal.set_directory(event.0.clone()));
+                cx.notify();
                 this.git_log
                     .update(cx, |log, cx| log.set_directory(event.0.clone(), cx));
             }),
@@ -74,11 +109,19 @@ impl Workspace {
                 &project_panel,
                 window,
                 |this, _, event: &FileSelected, window, cx| {
+                    this.diff_visible = false;
                     this.editor
                         .update(cx, |editor, cx| editor.open_file(&event.0, window, cx));
+                    cx.notify();
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() && this.commit_visible {
+                    this.commit_panel.update(cx, |panel, cx| panel.refresh(cx));
+                    if this.diff_visible {
+                        this.change_view.update(cx, |view, cx| view.refresh(cx));
+                    }
+                }
                 if !window.is_window_active() {
                     this.editor.update(cx, |editor, cx| {
                         editor.save_all(cx);
@@ -109,6 +152,10 @@ impl Workspace {
             terminal,
             git_log,
             git_visible: false,
+            commit_panel,
+            change_view,
+            commit_visible: false,
+            diff_visible: false,
             _subscriptions: subscriptions,
         }
     }
@@ -130,6 +177,13 @@ impl Workspace {
         }
     }
 
+    fn show_commit_panel(&mut self, _: &ShowCommitPanel, _: &mut Window, cx: &mut Context<Self>) {
+        self.commit_visible = true;
+        self.commit_panel
+            .update(cx, |panel, cx| panel.show(true, cx));
+        cx.notify();
+    }
+
     fn show_git_log(&mut self, _: &ShowGitLog, window: &mut Window, cx: &mut Context<Self>) {
         self.git_visible = true;
         self.git_log.update(cx, |log, cx| log.show(window, cx));
@@ -147,6 +201,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::save_file))
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::show_git_log))
+            .on_action(cx.listener(Self::show_commit_panel))
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground);
@@ -156,12 +211,46 @@ impl Render for Workspace {
             div().flex_1().min_h_0().child(
                 v_resizable("workspace-panes")
                     .child(
-                        resizable_panel().size_range(px(100.)..Pixels::MAX).child(
+                        resizable_panel().size_range(px(132.)..Pixels::MAX).child(
                             h_flex()
                                 .size_full()
                                 .min_h_0()
-                                .child(self.project_panel.clone())
-                                .child(self.editor.clone()),
+                                .child(
+                                    v_flex()
+                                        .id("left-sidebar")
+                                        .w(px(240.))
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .child(
+                                            TabBar::new("sidebar-tabs")
+                                                .small()
+                                                .flex_shrink_0()
+                                                .selected_index(usize::from(self.commit_visible))
+                                                .child(Tab::new().label("Project"))
+                                                .child(Tab::new().label("Commit"))
+                                                .on_click(cx.listener(|this, index, _, cx| {
+                                                    this.commit_visible = *index == 1;
+                                                    this.commit_panel.update(cx, |panel, cx| {
+                                                        panel.show(this.commit_visible, cx)
+                                                    });
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(div().flex_1().min_h_0().child(
+                                            if self.commit_visible {
+                                                self.commit_panel.clone().into_any_element()
+                                            } else {
+                                                self.project_panel.clone().into_any_element()
+                                            },
+                                        )),
+                                )
+                                .child(div().flex_1().min_w_0().h_full().child(
+                                    if self.diff_visible {
+                                        self.change_view.clone().into_any_element()
+                                    } else {
+                                        self.editor.clone().into_any_element()
+                                    },
+                                )),
                         ),
                     )
                     .child(

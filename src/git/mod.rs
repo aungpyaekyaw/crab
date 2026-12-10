@@ -13,6 +13,7 @@ use gpui_kit::{
     *,
 };
 
+pub(crate) mod changes;
 mod graph;
 mod history;
 mod merge;
