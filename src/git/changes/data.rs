@@ -34,19 +34,28 @@ pub(crate) struct DiffRequested {
     pub change: Change,
 }
 
-pub(super) struct Status {
+pub(crate) struct Status {
     pub root: PathBuf,
     pub changes: Vec<Change>,
 }
 
 pub(super) fn read_status(directory: &Path) -> Result<Status, String> {
+    read_status_with_ignored(directory, false)
+}
+
+pub(crate) fn read_tree_status(directory: &Path) -> Result<Status, String> {
+    read_status_with_ignored(directory, true)
+}
+
+fn read_status_with_ignored(directory: &Path, include_ignored: bool) -> Result<Status, String> {
     let root = String::from_utf8(git(directory, &["rev-parse", "--show-toplevel"])?)
         .map_err(|_| "Repository path is not UTF-8.")?;
     let root = PathBuf::from(root.trim_end_matches(['\r', '\n']));
-    let output = git(
-        &root,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-    )?;
+    let mut args = vec!["status", "--porcelain=v1", "-z", "--untracked-files=all"];
+    if include_ignored {
+        args.push("--ignored=matching");
+    }
+    let output = git(&root, &args)?;
     Ok(Status {
         root,
         changes: parse_status(&output)?,
@@ -89,11 +98,11 @@ fn parse_status(output: &[u8]) -> Result<Vec<Change>, String> {
                 | ('A', 'A')
                 | ('U', 'U')
         );
-        if conflict || x == '?' {
+        if conflict || x == '?' || x == '!' {
             changes.push(Change {
                 path,
                 previous,
-                status: if conflict { 'U' } else { '?' },
+                status: if conflict { 'U' } else { x },
                 group: Group::Unstaged,
                 conflict,
             });

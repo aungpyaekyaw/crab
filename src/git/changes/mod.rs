@@ -13,8 +13,9 @@ use gpui_kit::{
 use std::{path::PathBuf, time::Duration};
 mod data;
 mod view;
-use data::{Change, Status};
+use data::Change;
 pub(crate) use data::{DiffRequested, Group};
+pub(crate) use data::{Status, read_tree_status};
 pub(crate) use view::{ChangeView, CloseDiff};
 
 pub(crate) struct CommitPanel {

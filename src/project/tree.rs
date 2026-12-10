@@ -14,20 +14,9 @@ use gpui_kit::{
 
 use super::{
     FileSelected,
+    colors::TreeColors,
     directory::{ProjectEntry, read_directory},
 };
-
-fn folder_color(name: &str) -> Hsla {
-    // shortcut: infer folder roles by name until the editor supports marked roots.
-    rgb(match name {
-        "src" | "source" | "app" | "lib" => 0x589df6,
-        "test" | "tests" | "__tests__" | "spec" | "specs" => 0x6aab73,
-        "node_modules" | "vendor" | "target" | "build" | "dist" | "out" | "coverage" | ".git"
-        | ".next" | ".cache" => 0x7a7e85,
-        _ => 0xa8adbd,
-    })
-    .into()
-}
 
 struct Node {
     path: PathBuf,
@@ -38,6 +27,9 @@ struct Node {
 }
 
 pub(super) struct ProjectTree {
+    directory: PathBuf,
+    colors: TreeColors,
+    _colors_task: Task<()>,
     state: Entity<TreeState>,
     roots: Vec<usize>,
     nodes: Vec<Node>,
@@ -58,6 +50,34 @@ impl ProjectTree {
             }
         });
         let mut this = Self {
+            directory: directory.to_owned(),
+            colors: TreeColors::default(),
+            _colors_task: cx.spawn({
+                let directory = directory.to_owned();
+                async move |this, cx| {
+                    loop {
+                        let directory = directory.clone();
+                        let colors = cx
+                            .background_executor()
+                            .spawn(async move { TreeColors::read(&directory) })
+                            .await;
+                        if this
+                            .update(cx, |this, cx| {
+                                if this.colors != colors {
+                                    this.colors = colors;
+                                    cx.notify();
+                                }
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(2))
+                            .await;
+                    }
+                }
+            }),
             state,
             roots: Vec::new(),
             nodes: Vec::new(),
@@ -195,6 +215,18 @@ impl ProjectTree {
 impl Render for ProjectTree {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
+        let decorations: Vec<_> = self
+            .nodes
+            .iter()
+            .map(|node| {
+                self.colors.decoration(
+                    node.path
+                        .strip_prefix(&self.directory)
+                        .unwrap_or(&node.path),
+                    node.item.is_folder(),
+                )
+            })
+            .collect();
         let style = window.text_style();
         let state = self.state.read(cx);
         let mut width = px(0.);
@@ -226,6 +258,12 @@ impl Render for ProjectTree {
                     .flex_shrink_0()
                     .child(tree(&self.state, move |index, entry, _, _, _| {
                         let id = entry.item().id.clone();
+                        let (icon_color, label_color) = id
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|index| decorations.get(index))
+                            .copied()
+                            .unwrap_or_default();
                         let view = view.clone();
                         ListItem::new(index)
                             .h(px(28.))
@@ -271,10 +309,8 @@ impl Render for ProjectTree {
                                                 } else {
                                                     IconName::File
                                                 })
-                                                .when(entry.is_folder(), |icon| {
-                                                    icon.text_color(folder_color(
-                                                        &entry.item().label,
-                                                    ))
+                                                .when_some(icon_color, |icon, color| {
+                                                    icon.text_color(color)
                                                 })
                                                 .size_4(),
                                             ),
@@ -282,6 +318,9 @@ impl Render for ProjectTree {
                                     .child(
                                         Label::new(entry.item().label.clone())
                                             .id(("tree-name", index))
+                                            .when_some(label_color, |label, color| {
+                                                label.text_color(color)
+                                            })
                                             .whitespace_nowrap(),
                                     ),
                             )

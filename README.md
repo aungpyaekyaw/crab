@@ -84,10 +84,23 @@ with folders first and names sorted alphabetically. Click a folder to expand or
 collapse it; its children load in the background when first expanded. Empty
 folders and read errors appear inline. Collapse and expand a failed folder to retry.
 Use arrow keys to navigate and expand folders, and Enter to open the selected file.
-Folder icons use WebStorm-inspired colors based on their names: blue for source
-folders (`src`, `source`, `app`, `lib`), green for tests (`test`, `tests`, `__tests__`,
-`spec`, `specs`), and muted gray for common dependency, build, and cache folders.
-Other folders use a neutral gray. Colors are visual hints, not indexing exclusions.
+Folder icons and names use WebStorm-inspired roles: blue for sources (`src`,
+`source`, `app`, `lib`), green for tests (`tests`, `specs`, `e2e`, `cypress`),
+purple for resources (`assets`, `resources`, `public`, `static`), and red for
+dependency, metadata, build, and cache folders (`node_modules`, `.git`, `target`,
+`dist`, and similar directories). Roles carry into nested folders; exclusions
+take priority. Other folders use neutral icons.
+
+In Git projects, names use WebStorm Dark status colors: blue for modified files
+and folders containing changes, green for added/copied files, teal for renames,
+soft red for untracked files, red for conflicts, and olive for ignored files.
+Ignored folders stay red. Status colors refresh in the background every two seconds;
+folder icons keep their role colors. The palette follows JetBrains' [folder categories](https://www.jetbrains.com/help/webstorm/configuring-project-structure.html)
+and [file-status colors](https://www.jetbrains.com/help/webstorm/adding-files-to-version-control.html),
+with the requested red replacing orange for excluded folders.
+Roles are inferred from names and Git ignore rules; these visual hints do not
+change indexing or language-service behavior, and explicit marked-root settings
+are not yet supported.
 The tree scrolls when needed.
 On macOS, File is in the system menu bar.
 **File → New Window** (Cmd+Shift+N on macOS, Ctrl+Shift+N elsewhere) starts an

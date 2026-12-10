@@ -158,4 +158,7 @@ fn parses_nul_paths_and_places_conflicts_only_in_unstaged() {
     assert!(parse_status(b"M file").is_err());
     assert!(parse_status(b"R  new\0").is_err());
     assert!(parse_status(b"?? ../outside\0").is_err());
+    let ignored = parse_status(b"!! cache/\0").unwrap();
+    assert_eq!(ignored[0].status, '!');
+    assert_eq!(ignored[0].path, "cache/");
 }

@@ -1,3 +1,4 @@
+mod colors;
 mod directory;
 mod panel;
 mod tree;
