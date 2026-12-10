@@ -84,9 +84,62 @@ an existing directory; pass a new path to create another copy.
 Install stable Rust and the [platform prerequisites](https://gpui-kit.com/docs/installation/).
 On macOS, install Xcode and its command-line tools.
 
+Run these commands from the repository root.
+
+**Debug build** — for development, with debug information and faster compilation:
+
 ```sh
 cargo run
 ```
+
+To build first and run the debug binary separately:
+
+```sh
+cargo build
+./target/debug/tiny-editor
+```
+
+**Release build** — optimized for everyday use:
+
+```sh
+cargo run --release
+```
+
+To build first and run the release binary separately:
+
+```sh
+cargo build --release
+./target/release/tiny-editor
+```
+
+`cargo run` builds the selected profile before launching it. Running a binary
+directly uses the existing build; rebuild after changing the source. On Windows,
+the binaries are `target\debug\tiny-editor.exe` and `target\release\tiny-editor.exe`.
+
+### Generate a macOS release app
+
+`cargo build --release` produces an executable. To package it as **Tiny Editor.app**,
+run the following from the repository root on your Mac:
+
+```sh
+./build/mac/bundle.sh
+```
+
+Open the generated app:
+
+```sh
+open "target/release/Tiny Editor.app"
+```
+
+You can also double-click it in Finder or copy it to `/Applications`. Rerun
+`./build/mac/bundle.sh` after source changes to update the executable inside the app.
+Keep the plist version fields in `build/mac/bundle.sh` in sync with your releases.
+
+This creates a bundle for your build machine's architecture with an ad hoc signature
+for local use. This recipe does not include Developer ID signing or notarization
+for distribution. The app uses the default macOS icon until a custom icon is added.
+
+### Open a project
 
 Choose **File → Open Directory…** (Cmd+O on macOS, Ctrl+O elsewhere).
 Drag the right edge of the Project/Commit sidebar to resize it. Both panels
