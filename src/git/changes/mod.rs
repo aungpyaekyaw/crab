@@ -8,7 +8,7 @@ use gpui_kit::{
         input::{InputEvent, Textarea, TextareaState},
         label::Label,
         menu::{ContextMenuExt, PopupMenuItem},
-        scroll::{ScrollableElement, Scrollbar, ScrollbarMode},
+        scroll::{Scrollbar, ScrollbarMode},
         v_flex,
     },
     prelude::FluentBuilder,
@@ -512,31 +512,46 @@ impl Render for CommitPanel {
                 view.child(Label::new("Loading changes…").p_2().text_sm())
             })
             .child(
-                v_flex()
-                    .id("changed-files")
-                    .test_support()
+                div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_scroll()
-                    .track_scroll(&self.scroll)
+                    .min_w_0()
                     .child(
                         v_flex()
-                            .min_w_full()
-                            .w(width)
-                            .flex_shrink_0()
-                            .gap_3()
-                            .child(self.group(Group::Staged, cx))
-                            .child(self.group(Group::Unstaged, cx)),
+                            .id("changed-files")
+                            .test_support()
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                v_flex()
+                                    .min_w_full()
+                                    .w(width)
+                                    .flex_shrink_0()
+                                    .gap_3()
+                                    .child(self.group(Group::Staged, cx))
+                                    .child(self.group(Group::Unstaged, cx)),
+                            ),
                     )
-                    .vertical_scrollbar(&self.scroll)
+                    // Keep the scrollbar viewport outside the translated scroll content.
                     .child(
-                        div().absolute().inset_0().child(
-                            Scrollbar::horizontal(&self.scroll)
-                                .id("commit-horizontal-scrollbar")
-                                .mode(ScrollbarMode::Always)
-                                .viewport_from_layout(),
-                        ),
+                        div()
+                            .id("commit-scrollbars")
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .child(
+                                Scrollbar::vertical(&self.scroll)
+                                    .id("commit-vertical-scrollbar")
+                                    .viewport_from_layout(),
+                            )
+                            .child(
+                                Scrollbar::horizontal(&self.scroll)
+                                    .id("commit-horizontal-scrollbar")
+                                    .mode(ScrollbarMode::Always)
+                                    .viewport_from_layout(),
+                            ),
                     ),
             )
             .child(

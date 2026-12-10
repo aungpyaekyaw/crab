@@ -16,7 +16,7 @@ struct Review {
 }
 
 #[gpui_kit::test]
-fn commit_panel_scrolls_full_paths_horizontally(cx: &mut TestAppContext) {
+fn commit_panel_scrollbars_stay_at_viewport_edges_while_scrolling(cx: &mut TestAppContext) {
     let name =
         "src/a-very-long-directory-name/a-very-long-component-file-name-with-unicode-한글.tsx";
     cx.update(gpui_kit::init);
@@ -25,13 +25,15 @@ fn commit_panel_scrolls_full_paths_horizontally(cx: &mut TestAppContext) {
             let mut panel = CommitPanel::new(window, cx);
             panel.status = Some(data::Status {
                 root: std::env::temp_dir(),
-                changes: vec![data::Change {
-                    path: name.into(),
-                    previous: None,
-                    status: 'M',
-                    group: Group::Unstaged,
-                    conflict: false,
-                }],
+                changes: (0..40)
+                    .map(|index| data::Change {
+                        path: format!("{index}/{name}"),
+                        previous: None,
+                        status: 'M',
+                        group: Group::Unstaged,
+                        conflict: false,
+                    })
+                    .collect(),
             });
             panel
         });
@@ -39,7 +41,13 @@ fn commit_panel_scrolls_full_paths_horizontally(cx: &mut TestAppContext) {
     });
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let before = window.find_by_label(&format!("Unstaged: {name}")).bounds();
+        let viewport = window.find("changed-files").bounds();
+        let scrollbars = window.find("commit-scrollbars").bounds();
+        let commit_button = window.find("commit-changes").bounds();
+        assert_eq!(scrollbars, viewport);
+        let before = window
+            .find_by_label(&format!("Unstaged: 0/{name}"))
+            .bounds();
         assert!(before.right() > px(240.));
         window.scroll(
             "changed-files",
@@ -47,9 +55,26 @@ fn commit_panel_scrolls_full_paths_horizontally(cx: &mut TestAppContext) {
             cx,
         );
         window.render_frame(cx);
+        assert_eq!(window.find("changed-files").bounds(), viewport);
+        assert_eq!(window.find("commit-scrollbars").bounds(), viewport);
+        assert_eq!(window.find("commit-changes").bounds(), commit_button);
+        window.scroll(
+            "changed-files",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-150.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert_eq!(window.find("commit-scrollbars").bounds(), viewport);
         assert!(
             window
-                .find_by_label(&format!("Unstaged: {name}"))
+                .find_by_label(&format!("Unstaged: 0/{name}"))
+                .bounds()
+                .top()
+                < before.top()
+        );
+        assert!(
+            window
+                .find_by_label(&format!("Unstaged: 0/{name}"))
                 .bounds()
                 .left()
                 < before.left()
