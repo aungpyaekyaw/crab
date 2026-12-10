@@ -46,9 +46,12 @@ Git must be installed and available on PATH. History loads in the background,
 shows the latest 200 commits in topological order, and refreshes with **Refresh**
 or when opening another project. The graph and details scroll; drag the divider
 above the tool dock for more space. Switching tools preserves terminal sessions.
-Right-click a commit with a local branch label to open **Branch 'name' →
-Merge 'name' into current-branch**. Each branch on that commit has its own submenu;
-the checked-out branch and tags are excluded. Detached HEAD has no merge menu.
+Right-click a commit with a local or remote-tracking branch label to open
+**Branch 'name' → Merge 'name' into current-branch**. For example, **Branch
+'origin/main'** merges the locally fetched remote tip into your checked-out local
+branch. Each branch on that commit has its own submenu; the checked-out local
+branch, tags, and symbolic aliases such as `origin/HEAD` are excluded. Detached
+HEAD has no merge menu.
 Open editor buffers save first, and Git requires a clean working tree and index,
 including untracked files. Incoming paths are checked against ignored local files,
 and branch tips are checked again before the merge starts.
@@ -211,14 +214,18 @@ it. Closing a pane's last tab removes that pane.
 keeps its search state; replacements support Undo and respect read-only mode.
 
 Press **Shift twice** quickly, or choose **Edit → Search Everywhere…**, to open
-the centered project search. It matches file/folder names and paths, including
+the centered project search. It matches file/folder names, paths, and saved file
+contents case-insensitively, including
 hidden and Git-ignored entries. Eight result rows fit at once; scroll or use
 Up/Down for more. Enter or a click opens a file; selecting a folder searches
 inside that folder. Escape closes the popup and restores focus.
 Enter a path such as `/src/test/example.ts:54` to open a matching file at line 54.
 Absolute paths within the project and matching subpaths are supported; lines
-beyond the end of a file go to its last line. Searches match names and paths,
-not file contents. Symbolic-link directories are listed but not traversed.
+beyond the end of a file go to its last line. Name/path matches appear first,
+followed by content matches showing the first matching line and a text preview;
+opening a content match jumps to that line. Content search reads UTF-8 text files
+up to 1 MiB and skips binary, unreadable, and external symbolic-link targets.
+Symbolic-link directories are listed but not traversed.
 
 The code editor uses bundled **JetBrains Mono** (14 px, 1.2 line height) and the
 WebStorm **Dark** palette: orange keywords, green strings, teal numbers, blue
@@ -295,8 +302,10 @@ This first integration does not include rename, go-to-definition, or ESLint quic
 ### Codex
 
 Open a project, then **View → Codex** (Cmd+Shift+I on macOS, Ctrl+Shift+I elsewhere).
-Opening the panel automatically connects to the locally installed `codex app-server`
-over stdio. Reopening it refreshes account and model information while keeping the
+Codex and Claude have separate tabs in a shared, resizable right sidebar, like
+Project and Commit on the left. Switching tabs preserves each conversation and
+the sidebar width. Opening the panel automatically connects to the locally installed
+`codex app-server` over stdio. Reopening it refreshes account and model information while keeping the
 conversation; running tasks are left alone. **Connect** retries a failed connection.
 Existing Codex CLI authentication is reused; **Sign in** opens Codex's browser
 sign-in flow. **Settings → Codex** configures the executable, default model, and
@@ -345,8 +354,8 @@ Protocol reference: [Codex App Server](https://developers.openai.com/codex/app-s
 Open a project, then **View → Claude** (Cmd+Shift+J on macOS, Ctrl+Shift+J elsewhere).
 The panel starts the locally installed [Claude Code](https://code.claude.com/docs) CLI in the
 project directory and talks to it over stdio with its stream-json protocol, the same one the
-Claude Agent SDKs use. Showing Claude hides the Codex panel and vice versa; only one agent can
-work at a time. **Settings → Claude** configures the executable, default model, and read-only
+Claude Agent SDKs use. Select the **Claude** tab to switch from Codex; only one agent
+can work at a time. **Settings → Claude** configures the executable, default model, and read-only
 mode. If a GUI launch cannot find `claude`, enter its absolute path (`command -v claude`).
 By default the panel uses the Anthropic account Claude Code is signed in to (Claude
 subscription or Console), even if the shell that started Tiny Editor exports Amazon Bedrock,

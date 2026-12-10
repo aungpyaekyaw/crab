@@ -61,9 +61,7 @@ impl Session {
                             background: TerminalPalette::rgb(cx.theme().background),
                             ..Default::default()
                         };
-                        let style =
-                            TerminalStyle::new(cx.theme().mono_font_family.clone(), px(13.))
-                                .palette(palette);
+                        let style = TerminalStyle::new("JetBrains Mono", px(13.)).palette(palette);
                         let view = cx.new(|cx| TerminalView::new(terminal, style, cx));
                         this._events = Some(cx.subscribe(&view, |this, _, event, cx| {
                             match event {

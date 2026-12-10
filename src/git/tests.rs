@@ -139,6 +139,18 @@ fn log_selects_commits_with_mouse_and_keyboard_and_clears_old_projects(cx: &mut 
 #[gpui_kit::test]
 fn branch_submenus_merge_and_resolve_each_file(cx: &mut TestAppContext) {
     let (directory, request) = super::merge::tests::repository();
+    git(
+        &directory,
+        &["update-ref", "refs/remotes/origin/main", &request.tip],
+    );
+    git(
+        &directory,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
     cx.update(gpui_kit::init);
     let mut subscription = None;
     let mut view = None;
@@ -189,10 +201,15 @@ fn branch_submenus_merge_and_resolve_each_file(cx: &mut TestAppContext) {
             window.within("popup-menu").find(1usize).label(),
             Some("Branch 'feat/feat-2'")
         );
-        window.within("popup-menu").click(1usize, cx);
+        assert_eq!(
+            window.within("popup-menu").find(2usize).label(),
+            Some("Branch 'origin/main'")
+        );
+        assert!(window.within("popup-menu").try_find(3usize).is_none());
+        window.within("popup-menu").click(2usize, cx);
         assert_eq!(
             window.within("submenu").find(0usize).label(),
-            Some("Merge 'feat/feat-2' into main")
+            Some("Merge 'origin/main' into main")
         );
         window.within("submenu").click(0usize, cx);
     })

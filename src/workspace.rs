@@ -636,16 +636,41 @@ impl Render for Workspace {
                             .size(px(380.))
                             .flex_none()
                             .size_range(px(260.)..window.viewport_size().width * 0.65)
-                            .visible(self.codex_visible)
-                            .child(self.codex.clone()),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size(px(380.))
-                            .flex_none()
-                            .size_range(px(260.)..window.viewport_size().width * 0.65)
-                            .visible(self.claude_visible)
-                            .child(self.claude.clone()),
+                            .visible(self.codex_visible || self.claude_visible)
+                            .child(
+                                v_flex()
+                                    .id("agent-sidebar")
+                                    .test_support()
+                                    .size_full()
+                                    .min_h_0()
+                                    .child(
+                                        TabBar::new("agent-tabs")
+                                            .small()
+                                            .flex_shrink_0()
+                                            .selected_index(usize::from(self.claude_visible))
+                                            .child(Tab::new().label("Codex"))
+                                            .child(Tab::new().label("Claude"))
+                                            .on_click(cx.listener(|this, index, window, cx| {
+                                                this.claude_visible = *index == 1;
+                                                this.codex_visible = !this.claude_visible;
+                                                if this.claude_visible {
+                                                    this.claude.update(cx, |panel, cx| panel.opened(window, cx));
+                                                } else {
+                                                    this.codex.update(cx, |panel, cx| panel.opened(window, cx));
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        div().flex_1().min_h_0().child(
+                                            if self.claude_visible {
+                                                self.claude.clone().into_any_element()
+                                            } else {
+                                                self.codex.clone().into_any_element()
+                                            },
+                                        ),
+                                    ),
+                            ),
                     ),
             ),
         ).child(self.branch_bar.clone())

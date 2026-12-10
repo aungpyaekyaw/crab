@@ -31,6 +31,7 @@ pub(super) struct History {
 #[derive(Clone, Debug)]
 pub(super) struct Branch {
     pub name: String,
+    pub reference: String,
     pub tip: String,
 }
 
@@ -81,28 +82,42 @@ pub(super) fn read_history(directory: &Path) -> Result<History, String> {
         directory,
         &[
             "for-each-ref",
-            "--format=%(objectname)%00%(refname:strip=2)",
+            "--format=%(objectname)%00%(refname)%00%(symref)",
             "refs/heads/",
+            "refs/remotes/",
         ],
     )?;
     let branches = String::from_utf8(branches)
         .map_err(|_| "Branch names must be UTF-8")?
         .lines()
-        .map(|line| {
-            let (tip, name) = line.split_once('\0').ok_or("Invalid branch record")?;
-            if !valid_id(tip) {
-                return Err("Invalid branch tip");
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split('\0').collect();
+            let [tip, reference, symbolic] = fields.as_slice() else {
+                return Some(Err("Invalid branch record"));
+            };
+            if !symbolic.is_empty() {
+                return None;
             }
-            Ok(Branch {
+            if !valid_id(tip) {
+                return Some(Err("Invalid branch tip"));
+            }
+            let Some(name) = reference
+                .strip_prefix("refs/heads/")
+                .or_else(|| reference.strip_prefix("refs/remotes/"))
+            else {
+                return Some(Err("Invalid branch reference"));
+            };
+            Some(Ok(Branch {
                 name: name.into(),
-                tip: tip.into(),
-            })
+                reference: (*reference).into(),
+                tip: (*tip).into(),
+            }))
         })
         .collect::<Result<Vec<_>, &str>>()?;
-    let current_branch = git(directory, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+    let current_branch = git(directory, &["symbolic-ref", "--quiet", "HEAD"])
         .ok()
         .and_then(|value| String::from_utf8(value).ok())
-        .map(|value| value.trim().to_owned());
+        .and_then(|value| value.trim().strip_prefix("refs/heads/").map(str::to_owned));
     let head = git(directory, &["rev-parse", "--verify", "HEAD"])
         .ok()
         .map(|value| String::from_utf8_lossy(&value).trim().to_owned())

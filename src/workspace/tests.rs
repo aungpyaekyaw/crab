@@ -274,7 +274,7 @@ fn claude_sidebar_fits_replaces_codex_and_can_be_hidden(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn codex_sidebar_can_be_resized_and_keeps_its_width_when_reopened(cx: &mut TestAppContext) {
+fn agent_sidebar_tabs_keep_drafts_and_width_when_switching_and_reopened(cx: &mut TestAppContext) {
     use gpui_kit::{MouseButton, point, test::TestEventExt};
     cx.update(gpui_kit::init);
     let handle = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
@@ -309,6 +309,61 @@ fn codex_sidebar_can_be_resized_and_keeps_its_width_when_reopened(cx: &mut TestA
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("codex-panel").bounds().size.width, width);
+        for (index, label, panel, draft) in [
+            (0usize, "Message Codex", "codex-panel", "Codex draft"),
+            (1usize, "Message Claude", "claude-panel", "Claude draft"),
+        ] {
+            window.within("agent-tabs").click(index, cx);
+            window.render_frame(cx);
+            let bounds = window.find(panel).bounds();
+            assert_eq!(bounds.size.width, width);
+            assert!(window.within("agent-tabs").find(0usize).bounds().bottom() <= bounds.top());
+            assert_eq!(bounds.bottom(), window.find("status-bar").bounds().top());
+            let prompt = window.find_by_label(label).bounds().center();
+            window.pointer_down(prompt, MouseButton::Left, cx);
+            window.pointer_up(prompt, MouseButton::Left, cx);
+            window.input(draft, cx);
+        }
+        for (index, label, panel, hidden, draft) in [
+            (
+                0usize,
+                "Message Codex",
+                "codex-panel",
+                "claude-panel",
+                "Codex draft",
+            ),
+            (
+                1usize,
+                "Message Claude",
+                "claude-panel",
+                "codex-panel",
+                "Claude draft",
+            ),
+        ] {
+            window.within("agent-tabs").click(index, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(panel).bounds().size.width, width);
+            assert!(window.try_find(hidden).is_none());
+            assert_eq!(window.find_by_label(label).value(), Some(draft));
+        }
+        window.click("claude-close", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("agent-sidebar").is_none());
+        window.dispatch_action(Box::new(crate::menu::ShowClaude), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("claude-panel").bounds().size.width, width);
+        assert_eq!(
+            window.find_by_label("Message Claude").value(),
+            Some("Claude draft")
+        );
     })
     .unwrap();
 }

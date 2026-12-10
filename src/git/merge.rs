@@ -15,6 +15,7 @@ pub(crate) struct MergeRequest {
     pub current: String,
     pub head: String,
     pub branch: String,
+    pub reference: String,
     pub tip: String,
 }
 
@@ -48,8 +49,11 @@ pub(super) fn inspect(directory: &Path) -> Result<Progress, String> {
             return Err("Resolve this multi-head merge with Git first.".into());
         }
         Some(Session {
-            current: text(&root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-                .map_err(|_| "Merging requires a checked-out local branch.")?,
+            current: text(&root, &["symbolic-ref", "--quiet", "HEAD"])
+                .map_err(|_| "Merging requires a checked-out local branch.")?
+                .strip_prefix("refs/heads/")
+                .ok_or("Merging requires a checked-out local branch.")?
+                .to_owned(),
             head: text(&root, &["rev-parse", "HEAD"])?,
             incoming,
             root: root.clone(),
@@ -81,27 +85,26 @@ fn conflicted_files(root: &Path) -> Result<Vec<String>, String> {
 }
 
 pub(super) fn start(request: &MergeRequest) -> Result<Progress, String> {
+    if !request.reference.starts_with("refs/heads/")
+        && !request.reference.starts_with("refs/remotes/")
+    {
+        return Err("Merge source must be a local or remote-tracking branch.".into());
+    }
     let mut progress = inspect(&request.directory)?;
     if progress.session.is_some() || !progress.files.is_empty() {
         return Err("A merge is already in progress. Use Resolve merge to continue it.".into());
     }
     let root = PathBuf::from(text(&request.directory, &["rev-parse", "--show-toplevel"])?);
-    if text(&root, &["symbolic-ref", "--quiet", "--short", "HEAD"])? != request.current
+    if text(&root, &["symbolic-ref", "--quiet", "HEAD"])?
+        != format!("refs/heads/{}", request.current)
         || text(&root, &["rev-parse", "HEAD"])? != request.head
-        || text(
-            &root,
-            &[
-                "rev-parse",
-                "--verify",
-                &format!("refs/heads/{}", request.branch),
-            ],
-        )? != request.tip
+        || text(&root, &["rev-parse", "--verify", &request.reference])? != request.tip
     {
         return Err(
             "Branches changed since the log loaded. Refresh the Git Log and try again.".into(),
         );
     }
-    if request.branch == request.current {
+    if request.reference == format!("refs/heads/{}", request.current) {
         return Err("Cannot merge a branch into itself.".into());
     }
     if !git(
@@ -176,7 +179,7 @@ pub(super) fn start(request: &MergeRequest) -> Result<Progress, String> {
             "--no-overwrite-ignore",
             "--no-ff",
             "--no-commit",
-            &format!("refs/heads/{}", request.branch),
+            &request.reference,
         ],
     );
     progress = inspect(&root)?;

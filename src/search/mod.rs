@@ -28,8 +28,7 @@ pub(crate) struct ProjectSearch {
     root: PathBuf,
     query: Entity<InputState>,
     entries: Arc<Vec<Entry>>,
-    results: Vec<usize>,
-    line: Option<u32>,
+    results: Vec<data::Match>,
     selected: usize,
     loading: bool,
     indexing: bool,
@@ -46,7 +45,8 @@ impl EventEmitter<OpenResult> for ProjectSearch {}
 impl ProjectSearch {
     pub fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search files and folders, or path:line")
+            InputState::new(window, cx)
+                .placeholder("Search names, paths, file contents, or path:line")
         });
         let input = cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -71,7 +71,6 @@ impl ProjectSearch {
             query,
             entries: Arc::new(vec![]),
             results: vec![],
-            line: None,
             selected: 0,
             loading: true,
             indexing: true,
@@ -122,13 +121,12 @@ impl ProjectSearch {
             cx.background_executor()
                 .timer(Duration::from_millis(80))
                 .await;
-            let (results, line) = cx
+            let results = cx
                 .background_executor()
-                .spawn(async move { data::matches(&root, &entries, &query) })
+                .spawn(async move { data::matches(&root, &entries, &query).await })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.results = results;
-                this.line = line;
                 this.loading = false;
                 this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
@@ -138,13 +136,10 @@ impl ProjectSearch {
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self
-            .results
-            .get(index)
-            .and_then(|index| self.entries.get(*index))
-        else {
+        let Some(result) = self.results.get(index) else {
             return;
         };
+        let entry = &self.entries[result.entry];
         if entry.folder {
             let value = format!("{}/", entry.path.display());
             self.query.update(cx, |input, cx| {
@@ -160,7 +155,7 @@ impl ProjectSearch {
                 cx.emit(OpenResult {
                     root: self.root.clone(),
                     path,
-                    line: self.line,
+                    line: result.line,
                 });
             }
             _ => {
@@ -241,12 +236,20 @@ impl Render for ProjectSearch {
                                 cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                                     range
                                         .map(|index| {
-                                            let entry = &this.entries[this.results[index]];
+                                            let result = &this.results[index];
+                                            let entry = &this.entries[result.entry];
+                                            let detail = match (&result.preview, result.line) {
+                                                (Some(preview), Some(line)) => format!(
+                                                    "{}:{line} · {preview}",
+                                                    entry.path.display()
+                                                ),
+                                                _ => entry.path.display().to_string(),
+                                            };
                                             h_flex()
                                                 .id(("project-search-result", index))
                                                 .test_support()
                                                 .role(Role::ListBoxOption)
-                                                .aria_label(entry.path.display().to_string())
+                                                .aria_label(detail.clone())
                                                 .aria_selected(index == this.selected)
                                                 .h(px(48.))
                                                 .w_full()
@@ -281,12 +284,12 @@ impl Render for ProjectSearch {
                                                             .truncate(),
                                                         )
                                                         .child(
-                                                            Label::new(
-                                                                entry.path.display().to_string(),
-                                                            )
-                                                            .text_xs()
-                                                            .text_color(cx.theme().muted_foreground)
-                                                            .truncate(),
+                                                            Label::new(detail)
+                                                                .text_xs()
+                                                                .text_color(
+                                                                    cx.theme().muted_foreground,
+                                                                )
+                                                                .truncate(),
                                                         ),
                                                 )
                                                 .on_click(cx.listener(

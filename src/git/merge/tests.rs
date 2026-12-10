@@ -56,6 +56,7 @@ pub(in crate::git) fn repository() -> (TestDirectory, MergeRequest) {
         current: "main".into(),
         head: git(&directory, &["rev-parse", "HEAD"]).trim().into(),
         branch: "feat/feat-1".into(),
+        reference: "refs/heads/feat/feat-1".into(),
         tip,
     };
     (directory, request)
@@ -162,6 +163,7 @@ fn completes_clean_merges_and_handles_already_merged_branches() {
         directory: directory.0.clone(),
         current: "main".into(),
         branch: "clean".into(),
+        reference: "refs/heads/clean".into(),
         head: git(&directory, &["rev-parse", "HEAD"]).trim().into(),
         tip,
     };
@@ -243,4 +245,93 @@ fn honors_repository_conflict_marker_size() {
     );
     assert!(apply(&session, &conflict, conflict.working.as_deref()).is_err());
     apply(&session, &conflict, conflict.ours.as_deref()).unwrap();
+}
+
+#[test]
+fn merges_remote_tracking_branch_unambiguously_and_rejects_stale_tips() {
+    let (directory, _) = repository();
+    git(&directory, &["checkout", "-b", "remote-work"]);
+    fs::write(directory.0.join("remote.txt"), "incoming remote change").unwrap();
+    git(&directory, &["add", "."]);
+    git(&directory, &["commit", "-m", "Remote change"]);
+    let tip = git(&directory, &["rev-parse", "HEAD"]).trim().to_owned();
+    git(
+        &directory,
+        &["update-ref", "refs/remotes/origin/main", &tip],
+    );
+    git(
+        &directory,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    git(&directory, &["checkout", "main"]);
+    git(&directory, &["branch", "-D", "remote-work"]);
+    // A local branch may have the same display name as a remote-tracking branch.
+    git(&directory, &["checkout", "-b", "origin/main"]);
+    let history = read_history(&directory.0).unwrap();
+    assert_eq!(history.current_branch.as_deref(), Some("origin/main"));
+    assert_eq!(
+        history
+            .branches
+            .iter()
+            .filter(|branch| branch.name == "origin/main")
+            .count(),
+        2
+    );
+    assert!(
+        history
+            .branches
+            .iter()
+            .all(|branch| branch.name != "origin/HEAD" && branch.name != "not-a-branch")
+    );
+    let remote = history
+        .branches
+        .iter()
+        .find(|branch| branch.reference == "refs/remotes/origin/main")
+        .unwrap();
+    let mut request = MergeRequest {
+        directory: directory.0.clone(),
+        current: history.current_branch.unwrap(),
+        head: history.head,
+        branch: remote.name.clone(),
+        reference: remote.reference.clone(),
+        tip: remote.tip.clone(),
+    };
+    git(
+        &directory,
+        &["update-ref", &request.reference, &request.head],
+    );
+    assert!(start(&request).err().unwrap().contains("Branches changed"));
+    assert_eq!(git(&directory, &["rev-parse", "HEAD"]).trim(), request.head);
+    git(
+        &directory,
+        &["update-ref", &request.reference, &request.tip],
+    );
+    fs::write(directory.0.join("untracked.txt"), "keep me").unwrap();
+    assert!(start(&request).err().unwrap().contains("local changes"));
+    fs::remove_file(directory.0.join("untracked.txt")).unwrap();
+    let progress = start(&request).unwrap();
+    assert!(progress.session.is_none());
+    assert!(progress.message.is_none());
+    assert_eq!(
+        fs::read_to_string(directory.0.join("remote.txt")).unwrap(),
+        "incoming remote change"
+    );
+    assert_eq!(
+        git(&directory, &["rev-parse", "HEAD^2"]).trim(),
+        request.tip
+    );
+    assert_eq!(
+        git(&directory, &["symbolic-ref", "HEAD"]).trim(),
+        "refs/heads/origin/main"
+    );
+    assert_eq!(
+        git(&directory, &["rev-parse", &request.reference]).trim(),
+        request.tip
+    );
+    request.head = git(&directory, &["rev-parse", "HEAD"]).trim().to_owned();
+    assert!(start(&request).unwrap().session.is_none());
 }

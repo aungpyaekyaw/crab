@@ -234,12 +234,16 @@ impl GitLog {
                 history
                     .branches
                     .iter()
-                    .filter(move |branch| branch.tip == commit.id && &branch.name != current)
+                    .filter(move |branch| {
+                        branch.tip == commit.id
+                            && branch.reference != format!("refs/heads/{current}")
+                    })
                     .map(move |branch| MergeRequest {
                         directory: self.directory.clone().unwrap(),
                         current: current.clone(),
                         head: history.head.clone(),
                         branch: branch.name.clone(),
+                        reference: branch.reference.clone(),
                         tip: branch.tip.clone(),
                     })
             })

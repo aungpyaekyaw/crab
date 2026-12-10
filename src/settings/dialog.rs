@@ -249,13 +249,13 @@ impl Render for SettingsDialog {
                 .child(v_flex().w(px(180.)).flex_shrink_0().h_full().gap_1().child(
                     Button::new("language-services-toggle").ghost().small()
                         .icon(if self.expanded { IconName::ChevronDown } else { IconName::ChevronRight })
-                        .label("Language Services")
+                        .accessibility_label("Language Services").child(Label::new("Language Services").flex_1().text_left())
                         .on_click(cx.listener(|this, _, _, cx| { this.expanded = !this.expanded; cx.notify(); }))
                 ).when(self.expanded, |view| view.children(Service::ALL.into_iter().enumerate().map(|(ix, service)| {
-                    Button::new(("service-setting", ix)).ghost().small().label(service.name()).selected(self.page == Page::Service && selected == service)
+                    Button::new(("service-setting", ix)).ghost().small().accessibility_label(service.name()).child(Label::new(service.name()).flex_1().text_left()).selected(self.page == Page::Service && selected == service)
                         .on_click(cx.listener(move |this, _, _, cx| { this.selected = service; this.page=Page::Service; cx.notify(); }))
-                }))).child(Button::new("codex-setting").ghost().small().label("Codex").selected(self.page == Page::Codex).on_click(cx.listener(|this,_,_,cx|{this.page=Page::Codex;cx.notify();})))
-                    .child(Button::new("claude-setting").ghost().small().label("Claude").selected(self.page == Page::Claude).on_click(cx.listener(|this,_,_,cx|{this.page=Page::Claude;cx.notify();}))))
+                }))).child(Button::new("codex-setting").ghost().small().accessibility_label("Codex").child(Label::new("Codex").flex_1().text_left()).selected(self.page == Page::Codex).on_click(cx.listener(|this,_,_,cx|{this.page=Page::Codex;cx.notify();})))
+                    .child(Button::new("claude-setting").ghost().small().accessibility_label("Claude").child(Label::new("Claude").flex_1().text_left()).selected(self.page == Page::Claude).on_click(cx.listener(|this,_,_,cx|{this.page=Page::Claude;cx.notify();}))))
                 .child(if self.page == Page::Claude {
                     v_flex().id("claude-settings-content").test_support().flex_1().min_w_0().h_full().overflow_y_scroll().gap_3()
                         .child(Label::new("Claude").id("service-settings-title").text_lg())
