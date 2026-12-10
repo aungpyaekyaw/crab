@@ -1,0 +1,515 @@
+use super::{Conflict, MergeRequest, Progress, Session};
+use crate::git::RepositoryChanged;
+use gpui_kit::{
+    component::{
+        ActiveTheme, Disableable, Sizable, WindowExt,
+        button::{Button, ButtonVariants},
+        h_flex,
+        input::{Editor, EditorState, InputEvent, Position},
+        label::Label,
+        v_flex,
+    },
+    prelude::FluentBuilder,
+    *,
+};
+use std::path::PathBuf;
+
+struct Resolver {
+    conflict: Conflict,
+    ours: Entity<EditorState>,
+    result: Entity<EditorState>,
+    theirs: Entity<EditorState>,
+    block: usize,
+    delete: bool,
+    _subscription: Subscription,
+}
+
+pub(in crate::git) struct MergeDialog {
+    directory: PathBuf,
+    incoming_label: String,
+    session: Option<Session>,
+    files: Vec<String>,
+    resolver: Option<Resolver>,
+    busy: bool,
+    loaded: bool,
+    error: Option<String>,
+}
+
+impl EventEmitter<RepositoryChanged> for MergeDialog {}
+
+impl MergeDialog {
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn new(directory: PathBuf, incoming_label: String) -> Self {
+        Self {
+            directory,
+            incoming_label,
+            session: None,
+            files: vec![],
+            resolver: None,
+            busy: false,
+            loaded: false,
+            error: None,
+        }
+    }
+
+    pub fn open(
+        view: &Entity<Self>,
+        request: Option<MergeRequest>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let content = view.clone();
+        window.open_dialog(cx, move |dialog, window, _| {
+            dialog
+                .title("Merge branches")
+                .width((window.viewport_size().width - px(32.)).min(px(1240.)))
+                .overlay_closable(false)
+                .keyboard(false)
+                .close_button(false)
+                .child(content.clone())
+        });
+        view.update(cx, |this, cx| {
+            let directory = this.directory.clone();
+            this.run(
+                move || match request {
+                    Some(request) => super::start(&request),
+                    None => super::inspect(&directory),
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    fn run(
+        &mut self,
+        operation: impl FnOnce() -> Result<Progress, String> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { operation() })
+                .await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                this.busy = false;
+                this.loaded = true;
+                match result {
+                    Ok(progress) => {
+                        this.directory = progress.root;
+                        if this.incoming_label == "pending merge"
+                            && let Some(session) = &progress.session
+                        {
+                            this.incoming_label = session.incoming.chars().take(8).collect();
+                        }
+                        this.session = progress.session;
+                        this.files = progress.files;
+                        this.error = progress.message;
+                        this.resolver = None;
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                cx.emit(RepositoryChanged(
+                    this.session
+                        .as_ref()
+                        .map_or_else(|| this.directory.clone(), |s| s.root.clone()),
+                ));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = self.directory.clone();
+        self.run(move || super::inspect(&directory), window, cx);
+    }
+
+    fn open_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { super::read_conflict(&session, &path) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(conflict) => {
+                        let mut input = |text: String| {
+                            cx.new(|cx| {
+                                EditorState::new(window, cx)
+                                    .default_value(text)
+                                    .line_number(true)
+                            })
+                        };
+                        let ours = input(conflict.ours.clone().unwrap_or_default());
+                        let theirs = input(conflict.theirs.clone().unwrap_or_default());
+                        let result = input(conflict.working.clone().unwrap_or_default());
+                        let subscription = cx.subscribe(&result, |_, _, event: &InputEvent, cx| {
+                            if matches!(event, InputEvent::Change) {
+                                cx.notify();
+                            }
+                        });
+                        this.resolver = Some(Resolver {
+                            conflict,
+                            ours,
+                            result,
+                            theirs,
+                            block: 0,
+                            delete: false,
+                            _subscription: subscription,
+                        });
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn choose(
+        &mut self,
+        ours: bool,
+        whole_file: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(resolver) = &mut self.resolver else {
+            return;
+        };
+        let value = if whole_file {
+            let value = if ours {
+                &resolver.conflict.ours
+            } else {
+                &resolver.conflict.theirs
+            };
+            resolver.delete = value.is_none();
+            value.clone().unwrap_or_default()
+        } else {
+            let mut value = resolver.result.read(cx).value().to_string();
+            let blocks = super::blocks(&value, resolver.conflict.marker_size);
+            let Some(block) = blocks.get(resolver.block.min(blocks.len().saturating_sub(1))) else {
+                return;
+            };
+            value.replace_range(
+                block.range.clone(),
+                if ours { &block.ours } else { &block.theirs },
+            );
+            resolver.delete = false;
+            value
+        };
+        resolver
+            .result
+            .update(cx, |input, cx| input.set_value(value, window, cx));
+        cx.notify();
+    }
+
+    fn navigate(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(resolver) = &mut self.resolver else {
+            return;
+        };
+        let value = resolver.result.read(cx).value();
+        let blocks = super::blocks(&value, resolver.conflict.marker_size);
+        if blocks.is_empty() {
+            return;
+        }
+        resolver.block = if next {
+            (resolver.block + 1) % blocks.len()
+        } else {
+            resolver.block.checked_sub(1).unwrap_or(blocks.len() - 1)
+        };
+        let line = value[..blocks[resolver.block].range.start]
+            .bytes()
+            .filter(|b| *b == b'\n')
+            .count();
+        resolver.result.update(cx, |input, cx| {
+            input.set_cursor_position(Position::new(line as u32, 0), window, cx)
+        });
+        cx.notify();
+    }
+
+    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some(resolver) = &self.resolver else {
+            return;
+        };
+        let conflict = resolver.conflict.clone();
+        let result = (!resolver.delete).then(|| resolver.result.read(cx).value().to_string());
+        self.run(
+            move || {
+                super::apply(&session, &conflict, result.as_deref())?;
+                super::inspect(&session.root)
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn resolver_view(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let resolver = self.resolver.as_ref().unwrap();
+        let value = resolver.result.read(cx).value();
+        let blocks = super::blocks(&value, resolver.conflict.marker_size);
+        let current = resolver.block.min(blocks.len().saturating_sub(1));
+        let status = if resolver.delete {
+            "Result: delete this file".into()
+        } else if let Some(block) = blocks.get(current) {
+            let line = value[..block.range.start]
+                .bytes()
+                .filter(|b| *b == b'\n')
+                .count()
+                + 1;
+            format!(
+                "Conflict {} of {} · result line {line}",
+                current + 1,
+                blocks.len()
+            )
+        } else {
+            "Review the result, then Apply & Stage".into()
+        };
+        let current_branch = self
+            .session
+            .as_ref()
+            .map_or("Current", |s| s.current.as_str());
+        v_flex()
+            .id("conflict-resolver")
+            .test_support()
+            .gap_2()
+            .child(
+                Label::new(resolver.conflict.path.clone())
+                    .id("resolving-path")
+                    .text_sm(),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Button::new("previous-conflict")
+                            .small()
+                            .label("Previous")
+                            .disabled(self.busy || blocks.is_empty())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.navigate(false, window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("next-conflict")
+                            .small()
+                            .label("Next")
+                            .disabled(self.busy || blocks.is_empty())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.navigate(true, window, cx)),
+                            ),
+                    )
+                    .child(Label::new(status).id("conflict-status").text_xs()),
+            )
+            .child(
+                h_flex()
+                    .id("merge-panes")
+                    .h((window.viewport_size().height - px(310.)).clamp(px(120.), px(520.)))
+                    .overflow_x_scroll()
+                    .child(
+                        v_flex()
+                            .id("ours-pane")
+                            .flex_1()
+                            .min_w(px(240.))
+                            .h_full()
+                            .gap_1()
+                            .child(
+                                Label::new(format!("Current · {current_branch}"))
+                                    .px_2()
+                                    .text_sm()
+                                    .text_color(rgb(0x6ea8fe)),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        Button::new("accept-ours")
+                                            .small()
+                                            .label(if resolver.conflict.ours.is_some() {
+                                                "Accept Left →"
+                                            } else {
+                                                "Accept Deletion →"
+                                            })
+                                            .disabled(self.busy)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.choose(true, true, window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("use-ours-block")
+                                            .small()
+                                            .label("Use Block →")
+                                            .disabled(self.busy || blocks.is_empty())
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.choose(true, false, window, cx)
+                                            })),
+                                    ),
+                            )
+                            .child(
+                                div().flex_1().min_h_0().child(
+                                    Editor::new(&resolver.ours)
+                                        .aria_label("Current branch version")
+                                        .readonly(true)
+                                        .size_full(),
+                                ),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .id("result-pane")
+                            .flex_1()
+                            .min_w(px(260.))
+                            .h_full()
+                            .gap_1()
+                            .child(
+                                Label::new("Result · editable")
+                                    .px_2()
+                                    .text_sm()
+                                    .text_color(rgb(0x5ec9a5)),
+                            )
+                            .child(
+                                Label::new("Non-conflicting changes are already included")
+                                    .h(px(28.))
+                                    .text_xs()
+                                    .truncate(),
+                            )
+                            .child(
+                                div().flex_1().min_h_0().child(
+                                    Editor::new(&resolver.result)
+                                        .aria_label("Merge result")
+                                        .readonly(self.busy || resolver.delete)
+                                        .size_full(),
+                                ),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .id("theirs-pane")
+                            .flex_1()
+                            .min_w(px(240.))
+                            .h_full()
+                            .gap_1()
+                            .child(
+                                Label::new(format!("Incoming · {}", self.incoming_label))
+                                    .px_2()
+                                    .text_sm()
+                                    .text_color(rgb(0xc28aef)),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        Button::new("use-theirs-block")
+                                            .small()
+                                            .label("← Use Block")
+                                            .disabled(self.busy || blocks.is_empty())
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.choose(false, false, window, cx)
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("accept-theirs")
+                                            .small()
+                                            .label(if resolver.conflict.theirs.is_some() {
+                                                "← Accept Right"
+                                            } else {
+                                                "← Accept Deletion"
+                                            })
+                                            .disabled(self.busy)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.choose(false, true, window, cx)
+                                            })),
+                                    ),
+                            )
+                            .child(
+                                div().flex_1().min_h_0().child(
+                                    Editor::new(&resolver.theirs)
+                                        .aria_label("Incoming branch version")
+                                        .readonly(true)
+                                        .size_full(),
+                                ),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(
+                        Button::new("cancel-file-resolution")
+                            .small()
+                            .label("Cancel file edits")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.resolver = None;
+                                this.error = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("apply-resolution")
+                            .primary()
+                            .small()
+                            .label("Apply & Stage")
+                            .disabled(
+                                self.busy
+                                    || (!resolver.delete
+                                        && super::has_markers(
+                                            &value,
+                                            resolver.conflict.marker_size,
+                                        )),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+                    ),
+            )
+    }
+}
+
+impl Render for MergeDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex().id("merge-dialog").test_support().gap_3().text_color(cx.theme().foreground)
+            .when(self.busy, |view| view.child(Label::new("Working…").text_sm()))
+            .when_some(self.error.as_ref(), |view, error| view.child(Label::new(error.clone()).id("merge-error").text_sm().text_color(cx.theme().danger)))
+            .when(self.resolver.is_some(), |view| view.child(self.resolver_view(window, cx)))
+            .when(self.resolver.is_none(), |view| view
+                .child(Label::new(if self.session.is_some() {
+                    if self.files.is_empty() { "All conflicts resolved · ready to complete the merge".into() }
+                    else { format!("{} conflicted {} · click a file to resolve it", self.files.len(), if self.files.len() == 1 { "file" } else { "files" }) }
+                } else if self.loaded && self.error.is_none() { "No merge in progress. No unresolved conflicts.".into() }
+                else { format!("Merge {} into the current branch", self.incoming_label) }).id("merge-summary").text_sm())
+                .child(v_flex().id("conflicted-files").max_h(px(300.)).overflow_y_scroll().gap_1()
+                    .children(self.files.iter().enumerate().map(|(index, path)| {
+                        let path = path.clone();
+                        Button::new(("resolve-file", index)).ghost().label(path.clone()).disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, window, cx| this.open_file(path.clone(), window, cx)))
+                    })))
+                .when(self.session.is_some(), |view| view.child(Label::new("Apply & Stage each file, then Complete Merge. Closing leaves the merge in progress.").text_xs()))
+                .child(h_flex().gap_2().justify_end()
+                    .child(Button::new("close-merge").small().label("Close").disabled(self.busy).on_click(|_, window, cx| window.close_dialog(cx)))
+                    .child(Button::new("refresh-conflicts").small().label("Refresh").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
+                    .when(self.session.is_some(), |row| row.child(Button::new("complete-merge").primary().small().label("Complete Merge").disabled(self.busy || !self.files.is_empty()).on_click(cx.listener(|this, _, window, cx| {
+                        let Some(session) = this.session.clone() else { return; };
+                        this.run(move || { super::finish(&session)?; super::inspect(&session.root) }, window, cx);
+                    }))))))
+    }
+}

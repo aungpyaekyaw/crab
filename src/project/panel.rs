@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{ActiveTheme, label::Label, v_flex},
@@ -26,6 +26,54 @@ impl EventEmitter<FileSelected> for ProjectPanel {}
 impl EventEmitter<DirectoryOpened> for ProjectPanel {}
 
 impl ProjectPanel {
+    fn set_entries(
+        &mut self,
+        directory: PathBuf,
+        entries: Vec<ProjectEntry>,
+        cx: &mut Context<Self>,
+    ) {
+        let tree = cx.new(|cx| ProjectTree::new(&directory, &entries, cx));
+        self._tree_subscription = Some(cx.subscribe(&tree, |_, _, event: &FileSelected, cx| {
+            cx.emit(FileSelected(event.0.clone()))
+        }));
+        self.tree = Some(tree);
+        self.directory = Some(directory);
+        self.entries = entries;
+    }
+
+    pub(crate) fn refresh_after_merge(&mut self, root: &Path, cx: &mut Context<Self>) {
+        let Some(directory) = self.directory.clone() else {
+            return;
+        };
+        if !directory
+            .canonicalize()
+            .is_ok_and(|path| path.starts_with(root))
+        {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let path = directory.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { read_directory(&path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.directory.as_ref() != Some(&directory) {
+                    return;
+                }
+                match result {
+                    Ok(entries) => {
+                        this.set_entries(directory, entries, cx);
+                        this.error = None;
+                    }
+                    Err(error) => this.error = Some(format!("Could not refresh project: {error}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn open_directory(&mut self, cx: &mut Context<Self>) {
         if self.loading {
             return;
@@ -63,15 +111,8 @@ impl ProjectPanel {
                 this.loading = false;
                 match result {
                     Ok(Some((directory, entries))) => {
-                        let tree = cx.new(|cx| ProjectTree::new(&directory, &entries, cx));
-                        this._tree_subscription =
-                            Some(cx.subscribe(&tree, |_, _, event: &FileSelected, cx| {
-                                cx.emit(FileSelected(event.0.clone()));
-                            }));
-                        this.tree = Some(tree);
                         cx.emit(DirectoryOpened(directory.clone()));
-                        this.directory = Some(directory);
-                        this.entries = entries;
+                        this.set_entries(directory, entries, cx);
                     }
                     Ok(None) => {}
                     Err(error) => this.error = Some(error),

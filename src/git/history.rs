@@ -1,0 +1,216 @@
+use std::{path::Path, process::Command};
+
+// shortcut: load at most 200 commits, add pagination when browsing older history is needed.
+pub(super) const LIMIT: usize = 200;
+
+#[derive(Clone, Debug)]
+pub(super) struct Commit {
+    pub id: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub date: String,
+    pub refs: String,
+    pub message: String,
+}
+
+impl Commit {
+    pub fn subject(&self) -> &str {
+        self.message.lines().next().unwrap_or("(no commit message)")
+    }
+}
+
+pub(super) struct History {
+    pub commits: Vec<Commit>,
+    pub truncated: bool,
+    pub branches: Vec<Branch>,
+    pub current_branch: Option<String>,
+    pub head: String,
+    pub merging: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Branch {
+    pub name: String,
+    pub tip: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct ChangedFile {
+    pub status: String,
+    pub path: String,
+}
+
+pub(super) fn git(directory: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = Command::new("git")
+        .arg("--no-pager")
+        .args(["-c", "color.ui=false", "-C"])
+        .arg(directory)
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_MERGE_AUTOEDIT", "no")
+        .output()
+        .map_err(|error| format!("Could not run Git: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    Ok(output.stdout)
+}
+
+pub(super) fn read_history(directory: &Path) -> Result<History, String> {
+    git(directory, &["rev-parse", "--git-dir"])?;
+    let output = git(
+        directory,
+        &[
+            "log",
+            "--all",
+            "--topo-order",
+            "--no-color",
+            "--decorate=short",
+            "-n",
+            &(LIMIT + 1).to_string(),
+            "-z",
+            "--format=%H%x00%P%x00%an <%ae>%x00%aI%x00%D%x00%B",
+            "--",
+        ],
+    )?;
+    let mut commits = parse_log(&output)?;
+    let truncated = commits.len() > LIMIT;
+    commits.truncate(LIMIT);
+    let branches = git(
+        directory,
+        &[
+            "for-each-ref",
+            "--format=%(objectname)%00%(refname:strip=2)",
+            "refs/heads/",
+        ],
+    )?;
+    let branches = String::from_utf8(branches)
+        .map_err(|_| "Branch names must be UTF-8")?
+        .lines()
+        .map(|line| {
+            let (tip, name) = line.split_once('\0').ok_or("Invalid branch record")?;
+            if !valid_id(tip) {
+                return Err("Invalid branch tip");
+            }
+            Ok(Branch {
+                name: name.into(),
+                tip: tip.into(),
+            })
+        })
+        .collect::<Result<Vec<_>, &str>>()?;
+    let current_branch = git(directory, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .ok()
+        .and_then(|value| String::from_utf8(value).ok())
+        .map(|value| value.trim().to_owned());
+    let head = git(directory, &["rev-parse", "--verify", "HEAD"])
+        .ok()
+        .map(|value| String::from_utf8_lossy(&value).trim().to_owned())
+        .unwrap_or_default();
+    let merging = git(directory, &["rev-parse", "--verify", "MERGE_HEAD"]).is_ok();
+    Ok(History {
+        commits,
+        truncated,
+        branches,
+        current_branch,
+        head,
+        merging,
+    })
+}
+
+fn valid_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn parse_log(output: &[u8]) -> Result<Vec<Commit>, String> {
+    if output.is_empty() {
+        return Ok(Vec::new());
+    }
+    let output = output
+        .strip_suffix(&[0])
+        .ok_or("Incomplete Git log output")?;
+    let fields: Vec<_> = output.split(|byte| *byte == 0).collect();
+    let (records, remainder) = fields.as_chunks::<6>();
+    if !remainder.is_empty() {
+        return Err("Invalid Git log record".into());
+    }
+    records
+        .iter()
+        .map(|fields| {
+            let text = |index| String::from_utf8_lossy(fields[index]).into_owned();
+            let id = text(0);
+            let parents: Vec<String> = text(1).split_whitespace().map(str::to_owned).collect();
+            if !valid_id(&id) || parents.iter().any(|parent| !valid_id(parent)) {
+                return Err("Invalid commit ID in Git log".into());
+            }
+            Ok(Commit {
+                id,
+                parents,
+                author: text(2),
+                date: text(3),
+                refs: text(4),
+                message: text(5).trim_end().to_owned(),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn read_files(directory: &Path, commit: &Commit) -> Result<Vec<ChangedFile>, String> {
+    if !valid_id(&commit.id) || commit.parents.iter().any(|id| !valid_id(id)) {
+        return Err("Invalid commit ID".into());
+    }
+    let output = if let Some(parent) = commit.parents.first() {
+        git(
+            directory,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-status",
+                "-z",
+                parent,
+                &commit.id,
+                "--",
+            ],
+        )?
+    } else {
+        git(
+            directory,
+            &[
+                "diff-tree",
+                "--root",
+                "--no-commit-id",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-status",
+                "-r",
+                "-z",
+                &commit.id,
+                "--",
+            ],
+        )?
+    };
+    if output.is_empty() {
+        return Ok(Vec::new());
+    }
+    let output = output
+        .strip_suffix(&[0])
+        .ok_or("Incomplete changed-file list")?;
+    let fields: Vec<_> = output.split(|byte| *byte == 0).collect();
+    let (records, remainder) = fields.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err("Invalid changed-file list".into());
+    }
+    Ok(records
+        .iter()
+        .map(|pair| ChangedFile {
+            status: String::from_utf8_lossy(pair[0]).into_owned(),
+            path: String::from_utf8_lossy(pair[1]).into_owned(),
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests;

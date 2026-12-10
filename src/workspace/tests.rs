@@ -40,6 +40,50 @@ fn workspace_fills_the_window_after_resize(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn git_log_action_uses_the_open_project_and_switching_back_keeps_the_terminal(
+    cx: &mut TestAppContext,
+) {
+    let directory = crate::test_support::TestDirectory::new();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        menu::init(cx);
+    });
+    let handle = cx.add_window(|window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(window, cx));
+        Root::new(workspace, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(OpenDirectory), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_path_prompt_response(|_| Some(vec![directory.0.clone()]));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.dispatch_action(Box::new(crate::menu::ShowGitLog), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("git-log").visible());
+        assert!(window.find("git-error").visible());
+        assert!(window.try_find("terminal-dock").is_none());
+        window.within("tool-tabs").click(0usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("terminal-dock").visible());
+        assert!(window.find_by_label("Terminal 1").visible());
+        assert!(window.try_find("git-log").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn open_directory_action_reaches_project_panel(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

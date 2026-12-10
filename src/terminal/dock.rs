@@ -45,6 +45,12 @@ impl TerminalDock {
         self.directory = Some(directory);
     }
 
+    pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(active) = self.active {
+            self.select(active, window, cx);
+        }
+    }
+
     fn add(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         let session =
             cx.new(|cx| Session::new(self.next_number, self.directory.clone(), window, cx));

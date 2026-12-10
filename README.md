@@ -4,6 +4,57 @@ A Rust desktop editor built with [GPUI Kit](https://gpui-kit.com/).
 Open a directory from the File menu to list its entries in the left Project panel.
 The UI uses a dark theme with a tabbed text editor and a bottom terminal dock.
 
+The bottom **Git Log** tab shows a WebStorm-style commit graph for the opened
+project (or the app's working directory before opening one). **View → Git Log**
+and Cmd+9 on macOS / Alt+9 elsewhere open it. The log includes local and
+remote-tracking branches, tags, commit subjects, authors, dates, and hashes.
+Select a row or use Up/Down/Home/End to inspect the full message and changed files;
+the hash button copies the full commit ID. Merge changes are compared with the
+first parent. Renames appear as a deletion and an addition.
+
+Git must be installed and available on PATH. History loads in the background,
+shows the latest 200 commits in topological order, and refreshes with **Refresh**
+or when opening another project. The graph and details scroll; drag the divider
+above the tool dock for more space. Switching tools preserves terminal sessions.
+Right-click a commit with a local branch label to open **Branch 'name' →
+Merge 'name' into current-branch**. Each branch on that commit has its own submenu;
+the checked-out branch and tags are excluded. Detached HEAD has no merge menu.
+Open editor buffers save first, and Git requires a clean working tree and index,
+including untracked files. Incoming paths are checked against ignored local files,
+and branch tips are checked again before the merge starts.
+Merges run in the background and use merge commits (`--no-ff`); a clean merge
+completes automatically. Configure a Git user name and email before merging.
+
+When conflicts occur, the merge dialog lists every unresolved file. Click a file
+for a three-pane resolver: read-only **Current**, editable **Result**, and read-only
+**Incoming**. The result starts with Git's automatic merge, including conflict
+markers. **Use Block** accepts one side of the selected conflict while preserving
+the rest; **Accept Left/Right** replaces the entire file. **Previous/Next** navigates
+remaining conflict blocks. You can also edit the result directly. **Apply & Stage**
+writes and stages that file only, and is unavailable while conflict markers remain.
+**Complete Merge** commits once all files are resolved. Closing the dialog leaves
+the merge in progress; **Resolve merge…** reopens it, including after restarting.
+Use `git merge --abort` in the repository if you want to abandon a pending merge.
+
+The resolver supports UTF-8 regular files, including add/add and modify/delete
+conflicts. Binary files, symlinks, and submodules must be resolved with Git, followed
+by **Refresh** in the conflict dialog. Changes made outside the resolver are checked
+before applying. Open clean editor tabs and the project tree refresh after merge
+operations; unsaved buffers are preserved. Nothing is fetched or pushed.
+
+### Try a merge conflict
+
+```sh
+python3 scripts/create-merge-demo.py
+```
+
+Open `target/merge-conflict-demo` in the app, then open **Git Log**. Right-click
+**Feature greeting and purple theme**, choose either `feat/feat-1` or `feat/feat-2`,
+and merge into `main`. The two branch labels share one commit, and both produce
+conflicts in `greeting.rs` and `settings.toml`; `feature-notes.txt` merges automatically.
+The demo is isolated from this project's Git history. The script refuses to overwrite
+an existing directory; pass a new path to create another copy.
+
 ## Run
 
 Install stable Rust and the [platform prerequisites](https://gpui-kit.com/docs/installation/).
@@ -45,8 +96,8 @@ Saves replace the file atomically and reject detected external changes rather
 than overwriting them. Copy your edits elsewhere before resolving a disk conflict.
 
 Only UTF-8 text files are supported. Local file I/O is synchronous for now, so
-large files or slow disks may briefly pause the UI. Automatic directory refresh
-is not implemented; reopen the project directory to refresh its tree.
+large files or slow disks may briefly pause the UI. The tree refreshes after merge
+operations; for other external changes, reopen the project directory.
 
 ## Code structure
 
@@ -54,6 +105,12 @@ is not implemented; reopen the project directory to refresh its tree.
 - `src/app.rs`: application initialization and window lifecycle.
 - `src/menu.rs`: actions, keyboard shortcuts, and platform menus.
 - `src/workspace.rs`: component composition, focus, and action routing.
+- `src/git/mod.rs`: Git log panel, background loading, commit selection, and details.
+- `src/git/history.rs`: read-only Git commands and commit/file parsing.
+- `src/git/graph.rs`: branch-lane layout for the commit graph.
+- `src/git/merge.rs`: guarded merge operations, index snapshots, and conflict parsing.
+- `src/git/merge/dialog.rs`: conflict list and three-pane file resolver.
+- `scripts/create-merge-demo.py`: reproducible two-branch conflict repository.
 - `src/editor.rs`: tab management and active-document composition.
 - `src/editor/document.rs`: text editor state, dirty indicators, and save-on-blur handling.
 - `src/editor/file.rs`: text-file validation and atomic saves with conflict checks.
@@ -80,4 +137,9 @@ cargo clippy --all-targets -- -D warnings
 
 Tests cover layout, directory selection, folder expansion, nested file opening, editing, tabs, blur saves,
 close protection, binary rejection, external changes, file permissions, terminal sessions,
-shell startup failures, and real PTY output, resizing, and exit status.
+shell startup failures, and real PTY output, resizing, and exit status. Git tests cover
+branch and merge layouts, real repository history, changed files, keyboard selection,
+refresh, project switching, narrow layouts, and accessibility rendering. Merge tests
+exercise real conflicting and clean merges, dirty/stale-state rejection, external edits,
+custom conflict markers, deletion and binary cases, branch submenus, staged resolutions,
+resuming a merge, and refreshing editor buffers and project files.

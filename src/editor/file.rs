@@ -7,13 +7,13 @@ use std::{
 
 static NEXT_SAVE: AtomicU64 = AtomicU64::new(0);
 
-pub(super) struct TextFile {
-    pub(super) path: PathBuf,
-    pub(super) text: String,
+pub(crate) struct TextFile {
+    pub(crate) path: PathBuf,
+    pub(crate) text: String,
 }
 
 impl TextFile {
-    pub(super) fn open(path: &Path) -> io::Result<Self> {
+    pub(crate) fn open(path: &Path) -> io::Result<Self> {
         let path = path.canonicalize()?;
         if !fs::metadata(&path)?.is_file() {
             return Err(io::Error::other("Only regular text files can be opened."));
@@ -26,7 +26,7 @@ impl TextFile {
     }
 
     // shortcut: local file I/O is synchronous; use a serialized worker for large files or slow disks.
-    pub(super) fn save(&mut self, text: &str) -> io::Result<()> {
+    pub(crate) fn save(&mut self, text: &str) -> io::Result<()> {
         if text == self.text {
             return Ok(());
         }

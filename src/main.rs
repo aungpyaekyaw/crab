@@ -1,5 +1,6 @@
 mod app;
 mod editor;
+mod git;
 mod menu;
 mod project;
 mod terminal;

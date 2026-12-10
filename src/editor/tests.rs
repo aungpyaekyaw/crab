@@ -172,3 +172,73 @@ fn failed_saves_keep_edits_and_prevent_closing(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "external change");
 }
+
+#[gpui_kit::test]
+fn merge_refresh_updates_clean_buffers_and_preserves_unsaved_edits(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let path = directory.0.join("merged.txt");
+    fs::write(&path, "before merge").unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| editor.open_file(&path, window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    fs::write(&path, "merged result").unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.reload_clean_files(&directory.0.canonicalize().unwrap(), window, cx);
+            assert_eq!(
+                editor.tabs[0]
+                    .document
+                    .read(cx)
+                    .input
+                    .read(cx)
+                    .value()
+                    .as_ref(),
+                "merged result"
+            );
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.activate_window();
+        editor.update(cx, |editor, cx| {
+            editor.tabs[0]
+                .document
+                .update(cx, |document, cx| document.focus(window, cx))
+        });
+        window.render_frame(cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("unsaved edits", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    fs::write(&path, "external changes").unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.reload_clean_files(&directory.0.canonicalize().unwrap(), window, cx);
+            let document = editor.tabs[0].document.read(cx);
+            assert!(document.dirty);
+            assert_eq!(document.input.read(cx).value().as_ref(), "unsaved edits");
+            assert!(!editor.save_all(cx));
+        });
+    })
+    .unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external changes");
+}

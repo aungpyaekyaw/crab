@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 mod document;
-mod file;
+pub(crate) mod file;
 
 use document::Document;
 use file::TextFile;
@@ -90,6 +90,36 @@ impl EditorArea {
             cx.notify();
         }
         failed.is_none()
+    }
+
+    pub(crate) fn reload_clean_files(
+        &mut self,
+        root: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for tab in &self.tabs {
+            tab.document.update(cx, |document, cx| {
+                if document.dirty || !document.file.path.starts_with(root) {
+                    return;
+                }
+                match TextFile::open(&document.file.path) {
+                    Ok(file) => {
+                        if file.text != document.file.text {
+                            document.input.update(cx, |input, cx| {
+                                input.set_value(file.text.clone(), window, cx)
+                            });
+                        }
+                        document.file = file;
+                        document.error = None;
+                    }
+                    Err(error) => {
+                        document.error = Some(format!("File changed during merge: {error}"))
+                    }
+                }
+                cx.notify();
+            });
+        }
     }
 
     fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
