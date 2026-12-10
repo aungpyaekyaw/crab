@@ -165,6 +165,10 @@ sign-in flow. **Settings → Codex** configures the executable, default model, a
 read-only workspace mode. If a GUI launch cannot find `codex`, enter its absolute
 executable path. The integration was tested with Codex CLI **0.174.0**; install a
 recent CLI with the [official setup instructions](https://developers.openai.com/codex/cli).
+For npm/nvm installations, use the `bin/codex` path returned by `command -v codex`.
+Tiny Editor includes that directory in the child process's PATH so the launcher
+can find its Node.js runtime when opened from Finder. Startup failures include
+the process exit status and the last 8 KB of stderr in the sidebar.
 
 Send a task to stream replies, command output, and file changes in the sidebar.
 **Attach selection / file** includes the selected text, or the active file if

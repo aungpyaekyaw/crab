@@ -7,6 +7,7 @@ use smol::{
 };
 use std::{
     collections::HashMap,
+    ffi::OsString,
     path::Path,
     process::{Command, Stdio},
     sync::{
@@ -36,10 +37,14 @@ impl Drop for Inner {
 }
 impl Client {
     pub async fn start(executable: &str, root: &Path) -> Result<(Self, Receiver<Value>)> {
-        let mut command = Command::new(executable);
-        command
-            .args(["app-server", "--listen", "stdio://"])
-            .current_dir(root);
+        Self::start_command(app_server_command(
+            executable,
+            root,
+            std::env::var_os("PATH"),
+        )?)
+        .await
+    }
+    async fn start_command(mut command: Command) -> Result<(Self, Receiver<Value>)> {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -49,6 +54,23 @@ impl Client {
         let mut stdin = child.stdin.take().context("Missing Codex stdin")?;
         let stdout = child.stdout.take().context("Missing Codex stdout")?;
         let mut stderr = child.stderr.take().context("Missing Codex stderr")?;
+        let stderr_tail = Arc::new(Mutex::new(Vec::new()));
+        let tail = stderr_tail.clone();
+        let (stderr_done, stderr_finished) = smol::channel::bounded(1);
+        smol::spawn(async move {
+            let mut buf = [0; 4096];
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let mut tail = tail.lock().unwrap();
+                tail.extend_from_slice(&buf[..n]);
+                let excess = tail.len().saturating_sub(8192);
+                tail.drain(..excess);
+            }
+            let _ = stderr_done.try_send(());
+        })
+        .detach();
         let (outgoing, writes) = smol::channel::bounded::<Value>(256);
         let (events, incoming) = smol::channel::bounded::<Value>(1024);
         let client = Self(Arc::new(Inner {
@@ -60,6 +82,8 @@ impl Client {
         }));
         let weak = Arc::downgrade(&client.0);
         let writer_events = events.clone();
+        let writer_tail = stderr_tail.clone();
+        let writer_finished = stderr_finished.clone();
         smol::spawn(async move {
             while let Ok(value) = writes.recv().await {
                 let result: Result<()> = async {
@@ -75,7 +99,10 @@ impl Client {
                 })
                 .await;
                 if let Err(error) = result {
-                    fail(&weak, &writer_events, error.to_string());
+                    let error =
+                        failure_detail(&weak, &writer_tail, &writer_finished, error.to_string())
+                            .await;
+                    fail(&weak, &writer_events, error);
                     break;
                 }
             }
@@ -88,7 +115,10 @@ impl Client {
                 let message = match read_message(&mut reader).await {
                     Ok(v) => v,
                     Err(e) => {
-                        fail(&weak, &events, e.to_string());
+                        let error =
+                            failure_detail(&weak, &stderr_tail, &stderr_finished, e.to_string())
+                                .await;
+                        fail(&weak, &events, error);
                         break;
                     }
                 };
@@ -117,11 +147,6 @@ impl Client {
                     }
                 }
             }
-        })
-        .detach();
-        smol::spawn(async move {
-            let mut buf = [0; 4096];
-            while matches!(stderr.read(&mut buf).await, Ok(n) if n > 0) {}
         })
         .detach();
         client.request("initialize", json!({"clientInfo":{"name":"tiny_editor","title":"Tiny Editor","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}})).await?;
@@ -174,9 +199,68 @@ impl Client {
         self.0.error.lock().unwrap().clone()
     }
 }
+
+fn app_server_command(executable: &str, root: &Path, path: Option<OsString>) -> Result<Command> {
+    let mut command = Command::new(executable);
+    command
+        .args(["app-server", "--listen", "stdio://"])
+        .current_dir(root);
+    // npm's launcher uses /usr/bin/env node. GUI apps do not inherit nvm's PATH.
+    // Keep the original bin directory: canonicalizing the npm symlink loses Node.
+    if Path::new(executable).is_absolute()
+        && let Some(bin) = Path::new(executable).parent()
+    {
+        let inherited = path
+            .as_deref()
+            .map(std::env::split_paths)
+            .into_iter()
+            .flatten();
+        command.env(
+            "PATH",
+            std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(inherited))?,
+        );
+    } else if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    Ok(command)
+}
+
+async fn failure_detail(
+    weak: &Weak<Inner>,
+    stderr: &Mutex<Vec<u8>>,
+    finished: &Receiver<()>,
+    mut error: String,
+) -> String {
+    // Give the stderr reader time to collect the reason for an early exit.
+    finished
+        .recv()
+        .or(async {
+            smol::Timer::after(Duration::from_millis(200)).await;
+            Err(smol::channel::RecvError)
+        })
+        .await
+        .ok();
+    if let Some(inner) = weak.upgrade()
+        && let Ok(Some(status)) = inner.child.lock().unwrap().try_status()
+    {
+        error.push_str(&format!(" ({status})"));
+    }
+    let tail = stderr.lock().unwrap();
+    let detail = String::from_utf8_lossy(&tail);
+    if !detail.trim().is_empty() {
+        error.push('\n');
+        error.push_str(detail.trim());
+    }
+    error
+}
 fn fail(weak: &Weak<Inner>, events: &Sender<Value>, error: String) {
     if let Some(inner) = weak.upgrade() {
-        *inner.error.lock().unwrap() = Some(error.clone());
+        let mut failure = inner.error.lock().unwrap();
+        if failure.is_some() {
+            return;
+        }
+        *failure = Some(error.clone());
+        drop(failure);
         for (_, sender) in inner.pending.lock().unwrap().drain() {
             let _ = sender.try_send(Err(anyhow::anyhow!(error.clone())));
         }
@@ -197,4 +281,82 @@ pub(super) async fn read_message<R: smol::io::AsyncBufRead + Unpin>(
         "Invalid or oversized Codex message"
     );
     Ok(serde_json::from_str(&line)?)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    fn script(path: &Path, content: &str) {
+        fs::write(path, content).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn absolute_npm_style_launcher_finds_sibling_runtime_with_gui_path() {
+        smol::block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let bin = root.path().join("version with spaces/bin");
+            fs::create_dir_all(&bin).unwrap();
+            let launcher = root.path().join("launcher.js");
+            script(&launcher, "#!/usr/bin/env tiny_test_runtime\n");
+            script(
+                &bin.join("tiny_test_runtime"),
+                "#!/bin/sh\nwhile IFS= read -r line; do printf '%s\\n' '{\"id\":1,\"result\":{}}'; done\n",
+            );
+            let executable = bin.join("codex");
+            symlink(&launcher, &executable).unwrap();
+            let command = app_server_command(
+                executable.to_str().unwrap(),
+                root.path(),
+                Some("/usr/bin:/bin".into()),
+            )
+            .unwrap();
+            let (_client, _events) = Client::start_command(command).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn startup_failure_includes_bounded_stderr_and_exit_status() {
+        smol::block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let executable = root.path().join("broken-codex");
+            script(
+                &executable,
+                "#!/bin/sh\nprintf '%010000d' 0 >&2\nprintf '\\nMissing runtime dependency\\n' >&2\nexit 127\n",
+            );
+            let error = match Client::start(executable.to_str().unwrap(), root.path()).await {
+                Ok(_) => panic!("Broken server unexpectedly started"),
+                Err(e) => e.to_string(),
+            };
+            assert!(error.contains("Missing runtime dependency"), "{error}");
+            assert!(error.contains("127"), "{error}");
+            assert!(error.len() < 8500);
+        });
+    }
+
+    #[test]
+    #[ignore = "requires CODEX_TEST_EXECUTABLE pointing to an installed Codex CLI"]
+    fn real_gui_environment_handshake() {
+        smol::block_on(async {
+            let root = tempfile::tempdir().unwrap();
+            let executable = std::env::var("CODEX_TEST_EXECUTABLE").unwrap();
+            let command = app_server_command(
+                &executable,
+                root.path(),
+                Some("/usr/bin:/bin:/usr/sbin:/sbin".into()),
+            )
+            .unwrap();
+            let (client, _events) = Client::start_command(command).await.unwrap();
+            let models = client
+                .request("model/list", json!({"limit":100}))
+                .await
+                .unwrap();
+            assert!(models["data"].as_array().is_some());
+        });
+    }
 }
