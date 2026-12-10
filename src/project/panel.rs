@@ -84,17 +84,44 @@ impl ProjectPanel {
             multiple: false,
             prompt: Some("Open Directory".into()),
         });
+        self.load_directory(
+            async move {
+                picker
+                    .await
+                    .map_err(|err| err.to_string())?
+                    .map(|paths| paths.and_then(|paths| paths.into_iter().next()))
+                    .map_err(|err| err.to_string())
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.loading {
+            self.load_directory(async move { Ok(Some(path)) }, cx);
+        }
+    }
+
+    pub(crate) fn loading(&self) -> bool {
+        self.loading
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    fn load_directory(
+        &mut self,
+        selection: impl Future<Output = Result<Option<PathBuf>, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.loading = true;
         self.error = None;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
             let result = async {
-                let paths = picker
-                    .await
-                    .map_err(|err| err.to_string())?
-                    .map_err(|err| err.to_string())?;
-                let Some(path) = paths.and_then(|paths| paths.into_iter().next()) else {
+                let Some(path) = selection.await? else {
                     return Ok(None);
                 };
                 cx.background_executor()

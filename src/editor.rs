@@ -4,6 +4,7 @@ use gpui_kit::{
     component::{
         IconName, Sizable,
         button::{Button, ButtonVariants},
+        menu::PopupMenuItem,
         tab::{Tab, TabBar},
         v_flex,
     },
@@ -343,6 +344,18 @@ impl EditorArea {
         cx.notify();
     }
 
+    fn close_tabs(&mut self, tabs: &[EntityId], window: &mut Window, cx: &mut Context<Self>) {
+        for id in tabs.iter().rev() {
+            if let Some(index) = self.tabs.iter().position(|tab| tab.id() == *id) {
+                let count = self.tabs.len();
+                self.close(index, window, cx);
+                if self.tabs.len() == count {
+                    break;
+                }
+            }
+        }
+    }
+
     fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(document) = self.tabs[index].document()
             && !document.update(cx, |document, cx| document.save(cx))
@@ -372,6 +385,7 @@ impl EditorArea {
 
 impl Render for EditorArea {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor = cx.entity().downgrade();
         v_flex()
             .id("editor-area")
             .test_support()
@@ -384,6 +398,37 @@ impl Render for EditorArea {
                         .selected_index(self.active.unwrap_or(0))
                         .max_width(px(220.))
                         .menu(true)
+                        .context_menu(move |index, mut menu, _, cx| {
+                            let Some(area) = editor.upgrade() else {
+                                return menu;
+                            };
+                            let tabs: Vec<_> = area.read(cx).tabs.iter().map(OpenTab::id).collect();
+                            for (label, targets) in [
+                                ("Close All", tabs.clone()),
+                                (
+                                    "Close Other Tabs",
+                                    tabs.iter()
+                                        .enumerate()
+                                        .filter(|(other, _)| *other != index)
+                                        .map(|(_, id)| *id)
+                                        .collect(),
+                                ),
+                                ("Close Tabs to the Left", tabs[..index].to_vec()),
+                                ("Close Tabs to the Right", tabs[index + 1..].to_vec()),
+                            ] {
+                                let editor = editor.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(label)
+                                        .disabled(targets.is_empty())
+                                        .on_click(move |_, window, cx| {
+                                            let _ = editor.update(cx, |this, cx| {
+                                                this.close_tabs(&targets, window, cx);
+                                            });
+                                        }),
+                                );
+                            }
+                            menu
+                        })
                         .children(self.tabs.iter().enumerate().map(|(index, tab)| {
                             let (name, label) = match &tab.content {
                                 TabContent::File(document) => {

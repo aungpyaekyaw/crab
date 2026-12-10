@@ -1,7 +1,12 @@
 # Tiny Editor
 
 A Rust desktop editor built with [GPUI Kit](https://gpui-kit.com/).
-Open a directory from the File menu to list its entries in the left Project panel.
+The welcome screen offers **Open Project…** and your 20 most recently opened
+projects, newest first. Click a recent project to reopen it; each entry shows its
+folder name and full path. History persists across launches in `recent-projects.json`
+beside the settings file. Missing or inaccessible folders show an error on the
+welcome screen so you can choose another project.
+Open a directory from the welcome screen or File menu to list its entries in the left Project panel.
 The UI uses a dark theme with a tabbed text editor and a bottom terminal dock.
 
 Switch the left sidebar to **Commit** to see **Staged** filenames in blue and
@@ -192,6 +197,9 @@ their output until closed. Sessions are not restored after quitting the app.
 Click a file in the Project panel to open a tab. Opening it again selects the
 existing tab. Each tab keeps its own text, selection, and undo history. The editor
 supports multiline text, selection, clipboard operations, and undo/redo.
+Right-click a main editor tab to **Close All**, **Close Other Tabs**, **Close Tabs
+to the Left**, or **Close Tabs to the Right**. These actions include file and diff
+tabs, save edits before closing, and stop if a file cannot be saved.
 
 **Edit → Find…** (Cmd+F on macOS, Ctrl+F elsewhere) searches the active file.
 **Edit → Replace…** (Cmd+Option+F / Ctrl+H) adds Replace and Replace All. Each file

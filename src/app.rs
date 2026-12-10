@@ -24,6 +24,11 @@ pub(crate) fn run() {
             Theme::change(ThemeMode::Dark, None, cx);
             crate::editor::init(cx);
             crate::settings::init(cx);
+            if let Some(root) = dirs::config_dir() {
+                cx.set_global(crate::recent_projects::RecentProjects::load(
+                    root.join("tiny-editor/recent-projects.json"),
+                ));
+            }
             cx.set_window_appearance(Some(WindowAppearance::Dark));
             menu::init(cx);
 

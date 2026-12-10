@@ -168,7 +168,7 @@ fn project_and_commit_share_a_draggable_sidebar(cx: &mut TestAppContext) {
     use gpui_kit::{MouseButton, point, test::TestEventExt};
     cx.update(gpui_kit::init);
     let handle = cx.open_window(size(px(1000.), px(700.)), |window, cx| {
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| project_workspace(window, cx));
         Root::new(view, window, cx)
     });
     cx.update_window(handle.into(), |_, window, cx| {
@@ -193,7 +193,7 @@ fn project_and_commit_share_a_draggable_sidebar(cx: &mut TestAppContext) {
 fn codex_sidebar_fits_and_can_be_hidden(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let handle = cx.add_window(|window, cx| {
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| project_workspace(window, cx));
         Root::new(view, window, cx)
     });
     cx.update_window(handle.into(), |_, window, cx| {
@@ -231,7 +231,7 @@ fn codex_sidebar_fits_and_can_be_hidden(cx: &mut TestAppContext) {
 fn claude_sidebar_fits_replaces_codex_and_can_be_hidden(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let handle = cx.add_window(|window, cx| {
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| project_workspace(window, cx));
         Root::new(view, window, cx)
     });
     cx.update_window(handle.into(), |_, window, cx| {
@@ -278,7 +278,7 @@ fn codex_sidebar_can_be_resized_and_keeps_its_width_when_reopened(cx: &mut TestA
     use gpui_kit::{MouseButton, point, test::TestEventExt};
     cx.update(gpui_kit::init);
     let handle = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| project_workspace(window, cx));
         Root::new(view, window, cx)
     });
     cx.update_window(handle.into(), |_, window, cx| {
@@ -317,7 +317,7 @@ fn codex_sidebar_can_be_resized_and_keeps_its_width_when_reopened(cx: &mut TestA
 fn workspace_fills_the_window_after_resize(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let handle = cx.add_window(|window, cx| {
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| project_workspace(window, cx));
         Root::new(view, window, cx)
     });
 
@@ -573,7 +573,7 @@ fn editor_errors_open_the_log_and_survive_switching_tabs(cx: &mut TestAppContext
     cx.update(gpui_kit::init);
     let mut workspace = None;
     let handle = cx.add_window(|window, cx| {
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| project_workspace(window, cx));
         workspace = Some(view.clone());
         Root::new(view, window, cx)
     });
@@ -644,7 +644,7 @@ fn language_service_startup_errors_reach_the_bottom_log(cx: &mut TestAppContext)
         cx.set_global(settings);
     });
     let handle = cx.add_window(|window, cx| {
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| project_workspace(window, cx));
         view.read(cx)
             .editor
             .clone()
@@ -710,7 +710,7 @@ fn commit_files_and_diffs_share_tabs_and_update_the_status_path(cx: &mut TestApp
     cx.update(gpui_kit::init);
     let mut workspace = None;
     let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
-        let view = cx.new(|cx| Workspace::new(window, cx));
+        let view = cx.new(|cx| project_workspace(window, cx));
         view.update(cx, |workspace, cx| {
             workspace.commit_visible = true;
             workspace.commit_panel.update(cx, |panel, cx| {
@@ -840,6 +840,139 @@ fn commit_files_and_diffs_share_tabs_and_update_the_status_path(cx: &mut TestApp
         window.render_frame(cx);
         assert_eq!(window.find("current-file-path").value().unwrap_or(""), "");
         assert!(window.try_find(("close-tab", 0usize)).is_none());
+    })
+    .unwrap();
+}
+
+fn project_workspace(
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::Context<Workspace>,
+) -> Workspace {
+    let mut workspace = Workspace::new(window, cx);
+    workspace.project_root = Some(env!("CARGO_MANIFEST_DIR").into());
+    workspace
+}
+
+#[gpui_kit::test]
+fn welcome_handles_empty_history_cancel_errors_and_opening(cx: &mut TestAppContext) {
+    let directory = crate::test_support::TestDirectory::new();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        menu::init(cx);
+    });
+    let handle = cx.open_window(size(px(1000.), px(700.)), |window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    for viewport in [size(px(1000.), px(700.)), size(px(480.), px(320.))] {
+        cx.simulate_window_resize(handle.into(), viewport);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("welcome-screen").visible());
+            assert!(window.find("welcome-empty").visible());
+            assert!(window.try_find("terminal-dock").is_none());
+            let button = window.find("welcome-open-project").bounds();
+            assert!(button.right() <= viewport.width);
+            assert!(button.bottom() <= viewport.height);
+        })
+        .unwrap();
+    }
+    for selection in [
+        None,
+        Some(directory.0.join("missing")),
+        Some(directory.0.clone()),
+    ] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.click("welcome-open-project", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| selection.clone().map(|path| vec![path]));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            if selection == Some(directory.0.clone()) {
+                assert!(window.try_find("welcome-screen").is_none());
+                assert!(window.find("project-panel").visible());
+                assert_eq!(
+                    cx.global::<crate::recent_projects::RecentProjects>().paths,
+                    vec![directory.0.canonicalize().unwrap()]
+                );
+            } else {
+                assert!(window.find("welcome-screen").visible());
+                assert_eq!(
+                    window.try_find("welcome-error").is_some(),
+                    selection.is_some()
+                );
+                assert!(
+                    cx.global::<crate::recent_projects::RecentProjects>()
+                        .paths
+                        .is_empty()
+                );
+            }
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn welcome_reopens_saved_projects_and_reports_missing_folders(cx: &mut TestAppContext) {
+    use crate::recent_projects::RecentProjects;
+    let directory = crate::test_support::TestDirectory::new();
+    let project = directory.0.join("example-project");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::write(project.join("hello.txt"), "hello").unwrap();
+    let missing = directory.0.join("removed-project");
+    std::fs::create_dir(&missing).unwrap();
+    let path = directory.0.join("recent-projects.json");
+    let mut recent = RecentProjects::load(path.clone());
+    recent.remember(project.clone()).unwrap();
+    recent.remember(missing.clone()).unwrap();
+    std::fs::remove_dir(&missing).unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(RecentProjects::load(path.clone()));
+    });
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find_by_label(&format!(
+                    "Open example-project, {}",
+                    project.canonicalize().unwrap().display()
+                ))
+                .visible()
+        );
+        window.click(("recent-project", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("welcome-error")
+                .value()
+                .unwrap()
+                .contains("removed-project")
+        );
+        window.click(("recent-project", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("welcome-screen").is_none());
+        assert!(window.find_by_label("hello.txt").visible());
+        assert_eq!(
+            RecentProjects::load(path.clone()).paths[0],
+            project.canonicalize().unwrap()
+        );
     })
     .unwrap();
 }

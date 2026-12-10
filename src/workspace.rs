@@ -27,9 +27,12 @@ use crate::{
         ShowSettings,
     },
     project::{DirectoryOpened, FileSelected, ProjectPanel},
+    recent_projects::RecentProjects,
     search::{DoubleShift, OpenResult, ProjectSearch},
     terminal::TerminalDock,
 };
+
+mod welcome;
 
 pub(crate) struct Workspace {
     focus_handle: FocusHandle,
@@ -54,6 +57,7 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.default_global::<RecentProjects>();
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let project_panel = cx.new(|_| ProjectPanel::default());
@@ -66,6 +70,7 @@ impl Workspace {
         let codex = cx.new(|cx| CodexPanel::new(window, cx));
         let claude = cx.new(|cx| ClaudePanel::new(window, cx));
         let subscriptions = vec![
+            cx.observe(&project_panel, |_, _, cx| cx.notify()),
             cx.observe_global::<EditorLog>(|this, cx| {
                 if !cx.global::<EditorLog>().entries.is_empty() {
                     this.bottom_tab = 2;
@@ -180,6 +185,9 @@ impl Workspace {
                 },
             ),
             cx.subscribe_in(&project_panel, window, |this, _, event: &DirectoryOpened, window, cx| {
+                if let Err(error) = cx.global_mut::<RecentProjects>().remember(event.0.clone()) {
+                    window.push_notification(Notification::error(format!("Could not save recent projects: {error}")), cx);
+                }
                 this.project_root=Some(event.0.clone());
                 this.branch_bar.update(cx, |bar, cx| bar.set_directory(event.0.clone(), cx));
                 this.codex.update(cx,|panel,cx|{
@@ -305,6 +313,10 @@ impl Workspace {
     }
 
     fn open_directory(&mut self, _: &OpenDirectory, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_project(None, cx);
+    }
+
+    fn open_project(&mut self, path: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         if self.commit_panel.read(cx).busy() {
             self.commit_panel.update(cx, |panel, cx| {
                 panel.fail("Wait for the Git operation before changing projects.", cx)
@@ -329,8 +341,10 @@ impl Workspace {
             cx.notify();
             return;
         }
-        self.project_panel
-            .update(cx, |panel, cx| panel.open_directory(cx));
+        self.project_panel.update(cx, |panel, cx| match path {
+            Some(path) => panel.open_path(path, cx),
+            None => panel.open_directory(cx),
+        });
     }
 
     fn save_file(&mut self, _: &SaveFile, _: &mut Window, cx: &mut Context<Self>) {
@@ -467,6 +481,14 @@ impl Render for Workspace {
             .text_color(cx.theme().foreground);
         #[cfg(not(target_os = "macos"))]
         let workspace = workspace.child(crate::menu::menu_bar(cx));
+        if self.project_root.is_none()
+            && !self.commit_visible
+            && !self.codex_visible
+            && !self.claude_visible
+            && self.bottom_tab == 0
+        {
+            return workspace.child(self.render_welcome(cx));
+        }
         workspace.child(
             div().flex_1().min_h_0().child(
                 h_resizable("codex-panes")

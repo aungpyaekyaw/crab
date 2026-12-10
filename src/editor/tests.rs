@@ -8,6 +8,147 @@ use gpui_kit::{
 use std::fs;
 
 #[gpui_kit::test]
+fn tab_context_menu_closes_relative_to_the_clicked_tab(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let first = directory.0.join("first.txt");
+    let second = directory.0.join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    for (action, clicked, remaining, active) in [
+        (0, 1, vec![], None),
+        (1, 1, vec![1], Some(0)),
+        (2, 1, vec![1, 2], Some(1)),
+        (3, 1, vec![0, 1], Some(1)),
+        (2, 0, vec![0, 1, 2], Some(2)),
+        (3, 2, vec![0, 1, 2], Some(2)),
+        (1, 2, vec![2], Some(0)),
+    ] {
+        let original = cx
+            .update_window(handle.into(), |_, window, cx| {
+                editor.update(cx, |editor, cx| {
+                    let tabs: Vec<_> = editor.tabs.iter().map(super::OpenTab::id).collect();
+                    editor.close_tabs(&tabs, window, cx);
+                    editor.open_file(&first, window, cx);
+                    editor.open_file(&second, window, cx);
+                    editor.open_patch("Review", "", window, cx);
+                    editor
+                        .tabs
+                        .iter()
+                        .map(super::OpenTab::id)
+                        .collect::<Vec<_>>()
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.within("file-tabs").right_click(clicked, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for (index, label) in [
+                "Close All",
+                "Close Other Tabs",
+                "Close Tabs to the Left",
+                "Close Tabs to the Right",
+            ]
+            .iter()
+            .enumerate()
+            {
+                assert_eq!(
+                    window.within("popup-menu").find(index).label(),
+                    Some(*label)
+                );
+            }
+            window.within("popup-menu").click(action, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        editor.read_with(cx, |editor, _| {
+            assert_eq!(
+                editor
+                    .tabs
+                    .iter()
+                    .map(super::OpenTab::id)
+                    .collect::<Vec<_>>(),
+                remaining
+                    .iter()
+                    .map(|index| original[*index])
+                    .collect::<Vec<_>>(),
+                "action {action} on tab {clicked}",
+            );
+            assert_eq!(editor.active, active);
+        });
+        cx.update_window(handle.into(), |_, window, cx| window.press("escape", cx))
+            .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn bulk_close_saves_edits_and_stops_on_a_save_failure(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let first = directory.0.join("first.txt");
+    let second = directory.0.join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_file(&first, window, cx);
+            editor.open_file(&second, window, cx);
+            editor.tabs[1]
+                .document()
+                .unwrap()
+                .read(cx)
+                .input
+                .clone()
+                .update(cx, |input, cx| {
+                    input.set_value("edited", window, cx);
+                });
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    fs::write(&second, "external change").unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            let tabs: Vec<_> = editor.tabs.iter().map(super::OpenTab::id).collect();
+            editor.close_tabs(&tabs, window, cx);
+            assert_eq!(editor.tabs.len(), 2);
+            assert_eq!(editor.active, Some(1));
+            let document = editor.tabs[1].document().unwrap().read(cx);
+            assert!(document.dirty);
+            assert!(document.error.is_some());
+            assert_eq!(document.input.read(cx).value().as_ref(), "edited");
+            assert_eq!(fs::read_to_string(&second).unwrap(), "external change");
+            fs::write(&second, "second").unwrap();
+            editor.close_tabs(&tabs, window, cx);
+            assert!(editor.tabs.is_empty());
+            assert!(editor.active.is_none());
+        });
+    })
+    .unwrap();
+    assert_eq!(fs::read_to_string(&second).unwrap(), "edited");
+}
+
+#[gpui_kit::test]
 fn find_replace_is_per_file_undoable_and_respects_readonly(cx: &mut TestAppContext) {
     let directory = TestDirectory::new();
     let first = directory.0.join("first.txt");

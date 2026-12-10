@@ -7,6 +7,7 @@ mod git;
 mod language_services;
 mod menu;
 mod project;
+mod recent_projects;
 mod search;
 mod settings;
 mod terminal;
