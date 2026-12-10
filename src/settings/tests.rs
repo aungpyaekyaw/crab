@@ -78,10 +78,16 @@ fn settings_navigation_cancel_and_save(cx: &mut gpui_kit::TestAppContext) {
         window.click(("service-setting", 3usize), cx);
         window.render_frame(cx);
         window.click("service-enabled", cx);
+        window.click("codex-setting", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("service-settings-title").value(), Some("Codex"));
+        window.click("codex-read-only", cx);
         window.click("save-settings", cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update(|cx| assert!(!cx.global::<Settings>().config.tailwind.enabled));
-    assert!(!Settings::load(path).config.tailwind.enabled);
+    let saved = Settings::load(path);
+    assert!(!saved.config.tailwind.enabled);
+    assert!(saved.config.codex.read_only);
 }

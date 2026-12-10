@@ -8,6 +8,40 @@ use gpui_kit::{
 use std::fs;
 
 #[gpui_kit::test]
+fn agent_lock_blocks_edits_and_reloads_changes(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let root = directory.0.canonicalize().unwrap();
+    let path = root.join("agent.txt");
+    fs::write(&path, "before").unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_file(&path, window, cx);
+            assert_eq!(
+                editor.codex_context(cx).unwrap(),
+                format!("File: {}\nbefore", path.display())
+            );
+            editor.set_agent_lock(Some(root.clone()), cx);
+            let input = editor.tabs[0].document.read(cx).input.clone();
+            assert!(!input.read(cx).is_editable());
+            fs::write(&path, "after").unwrap();
+            editor.set_agent_lock(None, cx);
+            editor.reload_clean_files(&root, window, cx);
+            assert!(input.read(cx).is_editable());
+            assert_eq!(input.read(cx).value().as_ref(), "after");
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn formatting_is_undoable_and_preserves_newer_edits(cx: &mut TestAppContext) {
     use super::{document::Document, file::TextFile};
     let directory = TestDirectory::new();

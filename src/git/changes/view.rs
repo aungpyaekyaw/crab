@@ -1,4 +1,5 @@
 use super::{DiffRequested, Group, data};
+use gpui_kit::component::Disableable;
 use gpui_kit::{
     component::{
         ActiveTheme, Sizable,
@@ -15,6 +16,7 @@ use gpui_kit::{
 pub(crate) struct CloseDiff;
 pub(crate) struct ChangeView {
     request: Option<DiffRequested>,
+    title: Option<String>,
     state: Entity<DiffState>,
     error: Option<String>,
     loading: bool,
@@ -25,6 +27,7 @@ impl ChangeView {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         Self {
             request: None,
+            title: None,
             state: cx.new(|cx| DiffState::new([], cx).with_mode(DiffMode::Split)),
             error: None,
             loading: false,
@@ -32,8 +35,26 @@ impl ChangeView {
         }
     }
     pub(crate) fn open(&mut self, request: DiffRequested, cx: &mut Context<Self>) {
+        self.title = None;
         self.request = Some(request);
         self.refresh(cx);
+    }
+    pub(crate) fn open_patch(&mut self, title: &str, patch: &str, cx: &mut Context<Self>) {
+        self._load = None;
+        self.loading = false;
+        self.request = None;
+        self.title = Some(title.into());
+        self.error = None;
+        match DiffFile::parse(patch) {
+            Ok(files) => self
+                .state
+                .update(cx, |state, cx| state.set_files(files, cx)),
+            Err(error) => {
+                self.state.update(cx, |state, cx| state.set_files([], cx));
+                self.error = Some(format!("Could not display Codex diff: {error}"));
+            }
+        }
+        cx.notify();
     }
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(request) = self.request.clone() else {
@@ -67,8 +88,10 @@ impl ChangeView {
 }
 impl Render for ChangeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.request.as_ref().map_or_else(String::new, |request| {
-            format!("{} · {}", request.change.path, request.change.group.name())
+        let title = self.title.clone().unwrap_or_else(|| {
+            self.request.as_ref().map_or_else(String::new, |request| {
+                format!("{} · {}", request.change.path, request.change.group.name())
+            })
         });
         let conflicted = self
             .request
@@ -102,6 +125,7 @@ impl Render for ChangeView {
                             .ghost()
                             .small()
                             .label("Refresh")
+                            .disabled(self.request.is_none())
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
                     .child(
@@ -118,7 +142,9 @@ impl Render for ChangeView {
                     .py_1()
                     .text_sm()
                     .child(
-                        Label::new(if staged {
+                        Label::new(if self.title.is_some() {
+                            "Before · − deletions"
+                        } else if staged {
                             "HEAD · − deletions"
                         } else if conflicted {
                             "Current (merge) · − deletions"
@@ -129,7 +155,9 @@ impl Render for ChangeView {
                         .text_color(rgb(0xef7d95)),
                     )
                     .child(
-                        Label::new(if staged {
+                        Label::new(if self.title.is_some() {
+                            "After · + additions"
+                        } else if staged {
                             "Index · + additions"
                         } else {
                             "Working tree · + additions"

@@ -1,4 +1,5 @@
 mod app;
+mod codex;
 mod editor;
 mod git;
 mod language_services;

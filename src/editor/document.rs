@@ -31,6 +31,18 @@ pub(super) struct Document {
 }
 
 impl Document {
+    pub(super) fn set_agent_readonly(&mut self, locked: bool, cx: &mut Context<Self>) {
+        if locked {
+            self._format = None;
+        }
+        self.input.update(cx, |input, cx| {
+            input.set_readonly(locked, cx);
+            if locked {
+                input.dismiss_lsp_overlays(cx);
+            }
+        });
+    }
+
     pub(super) fn new(file: TextFile, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
             EditorState::new(window, cx)

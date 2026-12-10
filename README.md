@@ -156,6 +156,42 @@ and `%APPDATA%\tiny-editor\settings.json` on Windows. Malformed or externally ch
 settings files are preserved and reported instead of overwritten.
 This first integration does not include rename, go-to-definition, or ESLint quick fixes.
 
+### Codex
+
+Open a project, then **View → Codex** (Cmd+Shift+I on macOS, Ctrl+Shift+I elsewhere).
+Click **Connect** to start the locally installed `codex app-server` over stdio.
+Existing Codex CLI authentication is reused; **Sign in** opens Codex's browser
+sign-in flow. **Settings → Codex** configures the executable, default model, and
+read-only workspace mode. If a GUI launch cannot find `codex`, enter its absolute
+executable path. The integration was tested with Codex CLI **0.174.0**; install a
+recent CLI with the [official setup instructions](https://developers.openai.com/codex/cli).
+
+Send a task to stream replies, command output, and file changes in the sidebar.
+**Attach selection / file** includes the selected text, or the active file if
+nothing is selected (up to 64 KB). Codex also has project-directory context.
+The model menu uses models returned by App Server. **History** lists this editor's
+recent chats for the project; selecting one resumes it. **New chat** starts fresh.
+**Stop** interrupts the current task; **Disconnect** terminates this client’s server.
+Hiding the sidebar keeps a running task active.
+
+Codex may edit the project by default. Broader access uses App Server approval
+requests, displayed with **Allow once** and **Deny**. Read-only mode applies to the
+next task. Open buffers save before sending; project editors temporarily become
+read-only while a task runs, and clean tabs and project files refresh afterward.
+**Review changes** opens the turn's side-by-side red/green diff. Changes are already
+on disk: review does not apply or revert them. The existing Commit panel also shows
+the current working-tree changes. Avoid concurrent edits from other tools during
+an agent task. Failed saves and external modifications are reported and preserved.
+
+This is a native local App Server client, not the VS Code extension. Replies render
+as text. The sidebar retains the latest 500 items, clips very large outputs, and
+loads up to 50 recent turns when resuming paginated history. It lists the latest
+100 project conversations before filtering for this editor. MCP elicitation forms
+are declined with an explanation; cloud tasks and image attachments are not included.
+Codex manages credentials; Tiny Editor does not copy or store authentication tokens.
+
+Protocol reference: [Codex App Server](https://developers.openai.com/codex/app-server).
+
 Edits autosave when the editor loses focus, including tab switches and leaving
 the app window. **File → Save** (Cmd+S on macOS, Ctrl+S elsewhere) also saves the
 active file. A dot beside the tab name marks unsaved changes. Closing a tab or
@@ -188,6 +224,8 @@ operations; for other external changes, reopen the project directory.
 - `src/settings.rs` and `src/settings/dialog.rs`: persisted language-service settings and dialog.
 - `src/language_services/`: shared LSP processes, document synchronization, completion/hover,
   diagnostics, UTF-16 conversion, and Prettier formatting.
+- `src/codex/`: local App Server transport, streamed conversation state, approvals,
+  and the native Codex sidebar.
 - `src/project/panel.rs`: project-panel state, directory picker, background loading, and rendering.
 - `src/project/tree.rs`: lazy folder expansion, tree navigation, and nested file selection.
 - `src/project/directory.rs`: filesystem reads and entry sorting, independent of the UI.
@@ -234,3 +272,12 @@ These tests write sample files/configurations only under `target/lsp-demo` and c
 completion through the editor popup, diagnostics after an unsaved edit, Tailwind hover,
 and Prettier output. Close demo files in the editor before rerunning the tests.
 Open that directory in the editor to try the services interactively.
+
+Codex tests cover JSONL framing, server exit, streamed events, approval denial,
+interruption, settings, editor locks, and sidebar layout. The deterministic test
+peer uses Python 3 on Unix. An optional live smoke test requires an installed,
+signed-in CLI and sends one minimal read-only prompt from a temporary directory:
+
+```sh
+cargo test -p tiny-editor codex::tests::real_app_server_turn -- --ignored
+```

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
@@ -31,11 +31,53 @@ pub(crate) struct EditorArea {
     tabs: Vec<OpenTab>,
     active: Option<usize>,
     error: Option<String>,
+    locked_root: Option<PathBuf>,
 }
 
 impl EditorArea {
+    pub(crate) fn set_agent_lock(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.locked_root = root;
+        for tab in &self.tabs {
+            let locked = self
+                .locked_root
+                .as_ref()
+                .is_some_and(|root| tab.document.read(cx).file.path.starts_with(root));
+            tab.document
+                .update(cx, |document, cx| document.set_agent_readonly(locked, cx));
+        }
+        cx.notify();
+    }
+    pub(crate) fn codex_context(&self, cx: &App) -> Result<String, String> {
+        let document = self
+            .tabs
+            .get(self.active.ok_or("Open a file to attach context.")?)
+            .ok_or("No active file")?
+            .document
+            .read(cx);
+        let input = document.input.read(cx);
+        let selected = input.selected_text().to_string();
+        let (kind, text) = if selected.is_empty() {
+            ("File", input.value().to_string())
+        } else {
+            ("Selection", selected)
+        };
+        if text.len() > 64_000 {
+            return Err("Select a smaller section; attachments are limited to 64 KB.".into());
+        }
+        Ok(format!("{kind}: {}\n{text}", document.file.path.display()))
+    }
     pub(crate) fn format_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.active {
+            if self.locked_root.as_ref().is_some_and(|root| {
+                self.tabs[index]
+                    .document
+                    .read(cx)
+                    .file
+                    .path
+                    .starts_with(root)
+            }) {
+                return;
+            }
             self.tabs[index]
                 .document
                 .update(cx, |document, cx| document.format(window, cx));
@@ -62,6 +104,20 @@ impl EditorArea {
         match result {
             Ok(index) => {
                 self.error = None;
+                let locked = self.locked_root.as_ref().is_some_and(|root| {
+                    self.tabs[index]
+                        .document
+                        .read(cx)
+                        .file
+                        .path
+                        .starts_with(root)
+                });
+                self.tabs[index]
+                    .document
+                    .read(cx)
+                    .input
+                    .clone()
+                    .update(cx, |input, cx| input.set_readonly(locked, cx));
                 self.select(index, window, cx);
             }
             Err(error) => self.error = Some(format!("Could not open {}: {error}", path.display())),
@@ -124,7 +180,7 @@ impl EditorArea {
                         document.error = None;
                     }
                     Err(error) => {
-                        document.error = Some(format!("File changed during merge: {error}"))
+                        document.error = Some(format!("Could not reload changed file: {error}"))
                     }
                 }
                 cx.notify();

@@ -15,12 +15,22 @@ actions!(
         ShowGitLog,
         ShowCommitPanel,
         ShowSettings,
+        ShowCodex,
         FormatDocument
     ]
 );
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-i"
+            } else {
+                "ctrl-shift-i"
+            },
+            ShowCodex,
+            None,
+        ),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-,"
@@ -96,6 +106,7 @@ pub(crate) fn init(cx: &mut App) {
         Menu::new("View").items([
             MenuItem::action("Git Log", ShowGitLog),
             MenuItem::action("Commit", ShowCommitPanel),
+            MenuItem::action("Codex", ShowCodex),
         ]),
     ]);
 }
@@ -122,7 +133,7 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
                 .ghost()
                 .label("File")
                 .dropdown_menu(|menu, _, _| {
-                    menu.menu("Open Directory…", Box::new(OpenDirectory))
+                    menu.menu("Open Project", Box::new(OpenDirectory))
                         .menu("Save", Box::new(SaveFile))
                         .menu("Format Document", Box::new(FormatDocument))
                 }),
@@ -134,6 +145,7 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
                 .dropdown_menu(|menu, _, _| {
                     menu.menu("Git Log", Box::new(ShowGitLog))
                         .menu("Commit", Box::new(ShowCommitPanel))
+                        .menu("Codex", Box::new(ShowCodex))
                 }),
         )
 }

@@ -1,0 +1,268 @@
+use super::{Approval, Client, CodexConfig, CodexPanel, Conversation, state, thread_options};
+use gpui_kit::{AppContext, TestAppContext, px, size};
+use serde_json::json;
+
+#[test]
+fn json_lines_reject_truncated_invalid_and_oversized_messages() {
+    smol::block_on(async {
+        let mut reader = smol::io::Cursor::new(b"{\"text\":\"hello\"}\n{\"id\":2}\n");
+        assert_eq!(
+            super::client::read_message(&mut reader).await.unwrap()["text"],
+            "hello"
+        );
+        assert_eq!(
+            super::client::read_message(&mut reader).await.unwrap()["id"],
+            2
+        );
+        for bytes in [b"".as_slice(), b"{}", b"not json\n", b"\xff\n"] {
+            assert!(
+                super::client::read_message(&mut smol::io::Cursor::new(bytes))
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(
+            super::client::read_message(&mut smol::io::Cursor::new(vec![
+                b' ';
+                16 * 1024 * 1024 + 1
+            ]))
+            .await
+            .is_err()
+        );
+    });
+}
+
+#[cfg(unix)]
+fn fake_executable(root: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = root.join("fake-codex");
+    std::fs::write(&path, include_str!("fixtures/fake-codex.py")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    path.to_str().unwrap().into()
+}
+
+#[cfg(unix)]
+#[test]
+fn transport_fails_pending_requests_when_server_exits() {
+    smol::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        // Keep the event receiver alive while exercising response routing.
+        let (client, _events) = Client::start(&fake_executable(root.path()), root.path())
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(client.request("test/exit", json!({})).await.is_err());
+        assert!(client.error().is_some());
+        assert!(client.request("model/list", json!({})).await.is_err());
+    });
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn sidebar_streams_requests_approval_and_interrupts(cx: &mut TestAppContext) {
+    use crate::settings::Settings;
+    use gpui_kit::{base::Root, test::TestWindowExt};
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executable = fake_executable(root.path());
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        let mut settings = Settings::load(root.path().join("settings.json"));
+        settings.config.codex.executable = executable;
+        cx.set_global(settings);
+    });
+    let mut panel = None;
+    let handle = cx.open_window(size(px(400.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| CodexPanel::new(window, cx));
+        view.update(cx, |panel, cx| panel.set_directory(root.path().into(), cx));
+        panel = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let panel = panel.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("codex-connect", cx);
+    })
+    .unwrap();
+    let wait = |cx: &mut TestAppContext, predicate: fn(&CodexPanel) -> bool| {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if cx.update(|cx| predicate(panel.read(cx))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        cx.update(|cx| panic!("Timed out: {:?}", panel.read(cx).error));
+    };
+    wait(cx, |p| p.client.is_some());
+    for interrupt in [false, true] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.conversation = Conversation::default();
+                panel
+                    .prompt
+                    .update(cx, |input, cx| input.set_value("Test", window, cx));
+                panel.send(window, cx);
+            });
+        })
+        .unwrap();
+        wait(cx, |p| !p.approvals.is_empty() && !p.working);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(panel.read(cx).conversation.rows[1].text, "Checking…");
+            if interrupt {
+                window.click("codex-stop", cx);
+            } else {
+                window.click(("codex-decline", 0usize), cx);
+            }
+        })
+        .unwrap();
+        wait(cx, |p| !p.busy());
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(panel.read(cx).approvals.is_empty());
+            if !interrupt {
+                assert_eq!(panel.read(cx).conversation.rows[1].text, "Command denied.");
+                assert!(window.find("codex-review").visible());
+            }
+        })
+        .unwrap();
+    }
+    cx.update(|cx| panel.update(cx, |p, cx| p.disconnect(cx)));
+}
+
+#[test]
+fn streamed_messages_are_scoped_and_completion_is_authoritative() {
+    let mut state = Conversation {
+        thread: Some("thread".into()),
+        ..Default::default()
+    };
+    state.event(
+        "turn/started",
+        &json!({"threadId":"thread","turn":{"id":"turn"}}),
+    );
+    state.event(
+        "item/agentMessage/delta",
+        &json!({"threadId":"other","turnId":"turn","itemId":"a","delta":"wrong"}),
+    );
+    state.event(
+        "item/agentMessage/delta",
+        &json!({"threadId":"thread","turnId":"old","itemId":"a","delta":"wrong"}),
+    );
+    assert!(state.rows.is_empty());
+    for text in ["Hello", " world"] {
+        state.event(
+            "item/agentMessage/delta",
+            &json!({"threadId":"thread","turnId":"turn","itemId":"a","delta":text}),
+        );
+    }
+    assert_eq!(state.rows[0].text, "Hello world");
+    state.event("item/completed",&json!({"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","id":"a","text":"Hello world!"}}));
+    assert_eq!(state.rows.len(), 1);
+    assert_eq!(state.rows[0].text, "Hello world!");
+    assert!(state.event(
+        "turn/completed",
+        &json!({"threadId":"thread","turn":{"id":"turn","status":"interrupted"}})
+    ));
+    assert!(!state.running);
+}
+#[test]
+fn permissions_are_explicit_and_login_urls_are_checked() {
+    let a = Approval {
+        id: json!("server-1"),
+        method: "item/permissions/requestApproval".into(),
+        params: json!({"permissions":{"network":{"enabled":true}}}),
+    };
+    assert_eq!(a.response(false), json!({"permissions":{},"scope":"turn"}));
+    assert_eq!(a.response(true)["permissions"], a.params["permissions"]);
+    assert_eq!(a.response(true)["scope"], "turn");
+    assert!(state::login_url(
+        "https://auth.openai.com/oauth/authorize?x=y"
+    ));
+    for url in [
+        "file:///etc/passwd",
+        "https://openai.com.evil.test",
+        "https://user@auth.openai.com",
+        "http://chatgpt.com",
+    ] {
+        assert!(!state::login_url(url));
+    }
+    let opts = thread_options(std::path::Path::new("/project"), &CodexConfig::default());
+    assert_eq!(opts["sandbox"], "workspace-write");
+    assert_eq!(opts["approvalPolicy"], "on-request");
+    assert_eq!(opts["approvalsReviewer"], "user");
+}
+#[gpui_kit::test]
+fn sidebar_does_not_start_a_server_until_connect(cx: &mut TestAppContext) {
+    use gpui_kit::{base::Root, test::TestWindowExt};
+    cx.update(gpui_kit::init);
+    let mut panel = None;
+    let handle = cx.open_window(size(px(400.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| CodexPanel::new(window, cx));
+        panel = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("codex-account").value(), Some("Not connected"));
+        window.click("codex-connect", cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("codex-error")
+                .value()
+                .unwrap()
+                .contains("project directory")
+        );
+        assert!(panel.as_ref().unwrap().read(cx).client.is_none());
+    })
+    .unwrap();
+}
+
+#[test]
+#[ignore = "requires installed Codex CLI and an existing signed-in account; sends a minimal read-only test prompt"]
+fn real_app_server_turn() {
+    smol::block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let (client, events) = Client::start("codex", root.path()).await.unwrap();
+        let models = client
+            .request("model/list", json!({"limit":100}))
+            .await
+            .unwrap();
+        assert!(models["data"].as_array().is_some());
+        let config = CodexConfig {
+            read_only: true,
+            ..Default::default()
+        };
+        let mut options = thread_options(root.path(), &config);
+        options["ephemeral"] = true.into();
+        let thread = client.request("thread/start", options).await.unwrap();
+        let id = thread["thread"]["id"].as_str().unwrap();
+        client.request("turn/start",json!({"threadId":id,"input":[{"type":"text","text":"Reply with exactly: Tiny Editor connected. Do not use any tools."}]})).await.unwrap();
+        let outcome = async {
+            let mut text = String::new();
+            loop {
+                let event = events.recv().await.unwrap();
+                if let Some(id) = event.get("id") {
+                    client.unsupported(id.clone()).await.unwrap();
+                }
+                if event["method"] == "item/completed"
+                    && event["params"]["item"]["type"] == "agentMessage"
+                {
+                    text.push_str(event["params"]["item"]["text"].as_str().unwrap_or(""));
+                }
+                if event["method"] == "turn/completed" {
+                    assert_eq!(event["params"]["turn"]["status"], "completed", "{event}");
+                    break;
+                }
+            }
+            assert!(text.contains("Tiny Editor connected"), "{text}");
+        };
+        use smol::future::FutureExt;
+        outcome
+            .or(async {
+                smol::Timer::after(std::time::Duration::from_secs(90)).await;
+                panic!("Codex smoke test timed out");
+            })
+            .await;
+    });
+}

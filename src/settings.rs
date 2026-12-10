@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::PathBuf};
 
 mod dialog;
-pub(crate) use dialog::open;
+pub(crate) use dialog::{open, open_codex};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,12 +79,30 @@ impl Default for Tool {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
+pub(crate) struct CodexConfig {
+    pub executable: String,
+    pub model: String,
+    pub read_only: bool,
+}
+impl Default for CodexConfig {
+    fn default() -> Self {
+        Self {
+            executable: "codex".into(),
+            model: String::new(),
+            read_only: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Config {
     pub node: String,
     pub prettier: Tool,
     pub typescript: Tool,
     pub eslint: Tool,
     pub tailwind: Tool,
+    pub codex: CodexConfig,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -94,6 +112,7 @@ impl Default for Config {
             typescript: Tool::default(),
             eslint: Tool::default(),
             tailwind: Tool::default(),
+            codex: CodexConfig::default(),
         }
     }
 }
@@ -116,11 +135,16 @@ impl Config {
     }
     fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
+            !self.codex.executable.trim().is_empty(),
+            "Enter the Codex executable."
+        );
+        anyhow::ensure!(
             !self.node.trim().is_empty(),
             "Enter the Node.js executable."
         );
-        for value in
-            std::iter::once(&self.node).chain(Service::ALL.iter().map(|s| &self.tool(*s).command))
+        for value in [&self.node, &self.codex.executable, &self.codex.model]
+            .into_iter()
+            .chain(Service::ALL.iter().map(|s| &self.tool(*s).command))
         {
             anyhow::ensure!(
                 !value.contains(['\0', '\n', '\r']),

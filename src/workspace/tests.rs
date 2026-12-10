@@ -8,6 +8,43 @@ use gpui_kit::{
 };
 
 #[gpui_kit::test]
+fn codex_sidebar_fits_and_can_be_hidden(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(crate::menu::ShowCodex), cx)
+    })
+    .unwrap();
+    for viewport in [size(px(1000.), px(700.)), size(px(480.), px(700.))] {
+        cx.simulate_window_resize(handle.into(), viewport);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let panel = window.find("codex-panel").bounds();
+            assert!(panel.left() >= px(0.));
+            assert_eq!(panel.right(), viewport.width);
+            assert_eq!(panel.bottom(), viewport.height);
+            assert!(window.find("codex-send").bounds().bottom() <= viewport.height);
+            assert!(window.find("editor-area").bounds().right() <= panel.left());
+        })
+        .unwrap();
+    }
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("codex-close", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("codex-panel").is_none());
+        assert!(window.find("project-panel").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn workspace_fills_the_window_after_resize(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let handle = cx.add_window(|window, cx| {
