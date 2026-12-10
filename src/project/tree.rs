@@ -8,6 +8,7 @@ use gpui_kit::{
         scroll::{ScrollableElement, Scrollbar, ScrollbarMode},
         tree::{TreeEvent, TreeItem, TreeState, tree},
     },
+    prelude::FluentBuilder,
     *,
 };
 
@@ -15,6 +16,18 @@ use super::{
     FileSelected,
     directory::{ProjectEntry, read_directory},
 };
+
+fn folder_color(name: &str) -> Hsla {
+    // shortcut: infer folder roles by name until the editor supports marked roots.
+    rgb(match name {
+        "src" | "source" | "app" | "lib" => 0x589df6,
+        "test" | "tests" | "__tests__" | "spec" | "specs" => 0x6aab73,
+        "node_modules" | "vendor" | "target" | "build" | "dist" | "out" | "coverage" | ".git"
+        | ".next" | ".cache" => 0x7a7e85,
+        _ => 0xa8adbd,
+    })
+    .into()
+}
 
 struct Node {
     path: PathBuf,
@@ -257,6 +270,11 @@ impl Render for ProjectTree {
                                                     }
                                                 } else {
                                                     IconName::File
+                                                })
+                                                .when(entry.is_folder(), |icon| {
+                                                    icon.text_color(folder_color(
+                                                        &entry.item().label,
+                                                    ))
                                                 })
                                                 .size_4(),
                                             ),
