@@ -1,10 +1,23 @@
 #!/usr/bin/env python3
 """Deterministic Claude CLI stand-in: stream-json events, a permission request, interrupt, and EOF."""
 import json
+import os
 import sys
 
 args = sys.argv[1:]
+# A "signed-out" file in the project directory simulates a CLI without credentials.
+if args[:2] == ["auth", "status"]:
+    signed_in = not os.path.exists("signed-out")
+    print(json.dumps({"loggedIn": signed_in, "authMethod": "claude.ai" if signed_in else "none",
+                      "apiProvider": "firstParty", "email": "dev@example.test" if signed_in else None}))
+    sys.exit(0 if signed_in else 1)
+if args[:2] == ["auth", "login"]:
+    assert "CLAUDE_CODE_USE_BEDROCK" not in os.environ
+    os.remove("signed-out")
+    print("Opening browser to sign in…\nLogin successful.")
+    sys.exit(0)
 assert args[:1] == ["-p"], args
+assert "CLAUDE_CODE_USE_BEDROCK" not in os.environ
 for flag, value in [("--input-format", "stream-json"), ("--output-format", "stream-json"),
                     ("--permission-prompt-tool", "stdio")]:
     assert args[args.index(flag) + 1] == value, args

@@ -24,9 +24,10 @@ fn json_lines_reject_truncated_invalid_and_oversized_messages() {
 
 #[test]
 fn command_uses_stream_json_and_stdio_permissions() {
-    let launch = Launch {
+    let mut launch = Launch {
         model: " sonnet ".into(),
         permission_mode: "plan",
+        cloud_provider: false,
     };
     let command = super::client::cli_command(
         "/opt/claude/bin/claude",
@@ -56,11 +57,33 @@ fn command_uses_stream_json_and_stdio_permissions() {
         .and_then(|(_, v)| v)
         .unwrap();
     assert!(path.to_string_lossy().starts_with("/opt/claude/bin"));
-    assert!(
-        command
-            .get_envs()
-            .any(|(k, v)| k == "CLAUDECODE" && v.is_none())
-    );
+    let removed = |command: &std::process::Command, name: &str| {
+        command.get_envs().any(|(k, v)| k == name && v.is_none())
+    };
+    assert!(removed(&command, "CLAUDECODE"));
+    // By default the CLI uses the Anthropic account, not a provider from the shell.
+    for name in [
+        "CLAUDE_CODE_USE_BEDROCK",
+        "AWS_BEARER_TOKEN_BEDROCK",
+        "ANTHROPIC_MODEL",
+    ] {
+        assert!(removed(&command, name), "{name}");
+    }
+    let status = super::client::auth_command(
+        "claude",
+        std::path::Path::new("/project"),
+        false,
+        None,
+        &["status", "--json"],
+    )
+    .unwrap();
+    assert!(removed(&status, "CLAUDE_CODE_USE_BEDROCK"));
+    launch.cloud_provider = true;
+    let command =
+        super::client::cli_command("claude", std::path::Path::new("/project"), &launch, None)
+            .unwrap();
+    assert!(!removed(&command, "CLAUDE_CODE_USE_BEDROCK"));
+    assert!(removed(&command, "CLAUDECODE"));
 }
 
 #[test]
@@ -104,6 +127,36 @@ fn streamed_text_is_replaced_by_the_final_message_and_tools_collect_results() {
 }
 
 #[test]
+fn api_failures_explain_what_to_do() {
+    let mut state = Conversation::default();
+    state.running = true;
+    state.message(&json!({"type":"assistant","parent_tool_use_id":null,"error":"authentication_failed","message":{"id":"x","content":[{"type":"text","text":"Failed to authenticate. API Error: 403"}]}}));
+    assert!(
+        state
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("could not authenticate")
+    );
+    // The generic result text must not replace the specific explanation.
+    assert!(state.message(&json!({"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate. API Error: 403"})));
+    assert!(
+        state
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("could not authenticate")
+    );
+    assert_eq!(state.rows[0].text, "Failed to authenticate. API Error: 403");
+    // The explanation belongs to that turn only.
+    state.running = true;
+    state.message(
+        &json!({"type":"result","subtype":"error_during_execution","is_error":true,"result":""}),
+    );
+    assert_eq!(state.error.as_deref(), Some("Claude stopped this task."));
+}
+
+#[test]
 fn approvals_questions_and_settings_map_to_the_cli_protocol() {
     let request = json!({"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf target"},"decision_reason":"Not in allow list"});
     let approval = state::Approval::from_request("r".into(), &request);
@@ -125,14 +178,27 @@ fn approvals_questions_and_settings_map_to_the_cli_protocol() {
 
     let mut config = crate::settings::ClaudeConfig::default();
     assert_eq!(config.executable, "claude");
+    assert!(!config.cloud_provider);
     assert_eq!(state::permission_mode(&config), "acceptEdits");
     config.read_only = true;
     assert_eq!(state::permission_mode(&config), "plan");
 
     let init = json!({"models":[{"value":"default","displayName":"Default"},{"value":"opus","displayName":"Opus"}],"account":{"email":"a@b.test","subscriptionType":"max"}});
     assert_eq!(state::models(&init), [("opus".into(), "Opus".into())]);
-    assert_eq!(state::account(&init), "a@b.test · max");
-    assert_eq!(state::account(&json!({"account":{}})), "Connected");
+    assert_eq!(state::account(&init, &json!(null)), "a@b.test · max");
+    let status = json!({"loggedIn":true,"email":"a@b.test","subscriptionType":"pro","apiProvider":"firstParty"});
+    assert_eq!(
+        state::account(&json!({"account":{}}), &status),
+        "a@b.test · pro"
+    );
+    assert_eq!(
+        state::account(&json!({"account":{}}), &json!({"apiProvider":"bedrock"})),
+        "Cloud provider · bedrock"
+    );
+    assert_eq!(
+        state::account(&json!({"account":{}}), &json!(null)),
+        "Connected"
+    );
 }
 
 #[cfg(unix)]
@@ -152,6 +218,7 @@ fn transport_reports_exit_and_fails_later_requests() {
         let launch = Launch {
             model: String::new(),
             permission_mode: "acceptEdits",
+            cloud_provider: false,
         };
         let (client, events, init) =
             Client::start(&fake_executable(root.path()), root.path(), &launch)
@@ -182,6 +249,7 @@ fn startup_failure_includes_stderr_and_exit_status() {
         let launch = Launch {
             model: String::new(),
             permission_mode: "acceptEdits",
+            cloud_provider: false,
         };
         let error = match Client::start(executable.to_str().unwrap(), root.path(), &launch).await {
             Ok(_) => panic!("Broken CLI unexpectedly started"),
@@ -297,6 +365,66 @@ fn sidebar_connects_streams_denies_and_interrupts(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(panel.read(cx).client.is_none()));
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn signed_out_cli_offers_sign_in_then_connects(cx: &mut TestAppContext) {
+    use crate::settings::Settings;
+    use gpui_kit::{base::Root, test::TestWindowExt};
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executable = fake_executable(root.path());
+    std::fs::write(root.path().join("signed-out"), "").unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        let mut settings = Settings::load(root.path().join("settings.json"));
+        settings.config.claude.executable = executable;
+        cx.set_global(settings);
+    });
+    let mut panel = None;
+    let handle = cx.open_window(size(px(400.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| ClaudePanel::new(window, cx));
+        view.update(cx, |panel, cx| panel.set_directory(root.path().into(), cx));
+        panel = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let panel = panel.unwrap();
+    let wait = |cx: &mut TestAppContext, predicate: fn(&ClaudePanel) -> bool| {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if cx.update(|cx| predicate(panel.read(cx))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        cx.update(|cx| panic!("Timed out: {:?}", panel.read(cx).error));
+    };
+    cx.update_window(handle.into(), |_, window, cx| {
+        panel.update(cx, |panel, cx| panel.opened(window, cx));
+    })
+    .unwrap();
+    wait(cx, |p| p.signed_out && !p.working);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(panel.read(cx).client.is_none());
+        assert!(
+            window
+                .find("claude-error")
+                .value()
+                .unwrap()
+                .contains("Anthropic account")
+        );
+        window.click("claude-sign-in", cx);
+    })
+    .unwrap();
+    wait(cx, |p| p.client.is_some());
+    cx.update(|cx| {
+        let p = panel.read(cx);
+        assert!(!p.signed_out && p.error.is_none());
+        assert_eq!(p.account, "dev@example.test");
+    });
+    cx.update(|cx| panel.update(cx, |p, cx| p.disconnect(cx)));
+}
+
 #[gpui_kit::test]
 fn sidebar_does_not_start_the_cli_until_a_project_is_open(cx: &mut TestAppContext) {
     use gpui_kit::{base::Root, test::TestWindowExt};
@@ -331,6 +459,7 @@ fn real_cli_turn() {
         let launch = Launch {
             model: String::new(),
             permission_mode: "plan",
+            cloud_provider: false,
         };
         let (client, events, init) = Client::start("claude", root.path(), &launch).await.unwrap();
         assert!(init["models"].as_array().is_some(), "{init}");

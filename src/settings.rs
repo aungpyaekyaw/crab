@@ -101,6 +101,9 @@ pub(crate) struct ClaudeConfig {
     pub executable: String,
     pub model: String,
     pub read_only: bool,
+    /// Use Bedrock / Vertex / Foundry settings inherited from the environment
+    /// instead of the Anthropic account Claude Code is signed in to.
+    pub cloud_provider: bool,
 }
 impl Default for ClaudeConfig {
     fn default() -> Self {
@@ -108,6 +111,7 @@ impl Default for ClaudeConfig {
             executable: "claude".into(),
             model: String::new(),
             read_only: false,
+            cloud_provider: false,
         }
     }
 }

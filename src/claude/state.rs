@@ -23,6 +23,8 @@ pub(super) struct Conversation {
     pub running: bool,
     pub rows: Vec<Row>,
     pub error: Option<String>,
+    /// Actionable explanation of an API failure reported during this turn.
+    api_error: Option<String>,
     pub cost: f64,
     /// Id of the top-level assistant message currently streaming.
     streaming: Option<String>,
@@ -95,12 +97,13 @@ impl Conversation {
                     self.session = Some(session.into());
                 }
                 self.cost += message["total_cost_usd"].as_f64().unwrap_or(0.);
+                let api_error = self.api_error.take();
                 self.error = if message["is_error"] == true
                     || message["subtype"]
                         .as_str()
                         .is_some_and(|s| s.starts_with("error"))
                 {
-                    Some(result_error(message))
+                    Some(api_error.unwrap_or_else(|| result_error(message)))
                 } else {
                     None
                 };
@@ -141,8 +144,11 @@ impl Conversation {
             .unwrap_or("assistant")
             .to_owned();
         if let Some(error) = message["error"].as_str() {
-            // API failures (authentication, rate limits) arrive as a synthetic reply.
-            self.error = Some(format!("Claude request failed: {error}"));
+            // API failures (authentication, rate limits) arrive as a synthetic reply,
+            // usually after the CLI has retried for a while.
+            let explanation = api_error(error);
+            self.error = Some(explanation.clone());
+            self.api_error = Some(explanation);
         }
         for (index, block) in inner["content"]
             .as_array()
@@ -252,6 +258,23 @@ fn summary(tool: &str, input: &Value) -> Option<String> {
             .take(80)
             .collect(),
     )
+}
+
+fn api_error(code: &str) -> String {
+    match code {
+        "authentication_failed" => "Claude Code could not authenticate. The panel runs `claude` with \
+            Tiny Editor's environment, so it uses the same credentials as your shell: for Amazon \
+            Bedrock, AWS_BEARER_TOKEN_BEDROCK or your AWS profile; otherwise `claude auth login`. \
+            Check that `claude -p hello` works in a terminal, then restart Tiny Editor from that \
+            shell and reconnect."
+            .into(),
+        "billing_error" => {
+            "Claude Code reported a billing problem with its account. Check the account's billing, then reconnect."
+                .into()
+        }
+        "rate_limit" => "Claude Code hit a rate or usage limit. Wait, then try again.".into(),
+        other => format!("Claude request failed ({other})."),
+    }
 }
 
 fn result_error(message: &Value) -> String {
@@ -376,13 +399,23 @@ pub(super) fn permission_mode(config: &crate::settings::ClaudeConfig) -> &'stati
     }
 }
 
-pub(super) fn account(init: &Value) -> String {
-    let account = &init["account"];
+/// Account line from the `initialize` response, falling back to `auth status`.
+pub(super) fn account(init: &Value, status: &Value) -> String {
     let mut parts = Vec::new();
-    for key in ["email", "subscriptionType", "organization"] {
-        if let Some(value) = account[key].as_str().filter(|v| !v.is_empty()) {
-            parts.push(value.to_owned());
+    for source in [&init["account"], status] {
+        for key in ["email", "subscriptionType", "organization"] {
+            if let Some(value) = source[key].as_str().filter(|v| !v.is_empty())
+                && !parts.iter().any(|p| p == value)
+            {
+                parts.push(value.to_owned());
+            }
         }
+    }
+    if parts.is_empty()
+        && let Some(provider) = status["apiProvider"].as_str()
+        && provider != "firstParty"
+    {
+        parts.push(format!("Cloud provider · {provider}"));
     }
     if parts.is_empty() {
         "Connected".into()

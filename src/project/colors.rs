@@ -35,9 +35,8 @@ impl FolderRole {
             Self::Normal => 0xced0d6,
             Self::Source => 0x548af7,
             Self::Resource => 0xb589ec,
-            Self::Test => 0x57965c,
-            // Use the requested red for excluded folders instead of WebStorm's orange.
-            Self::Excluded => 0xdb5c5c,
+            Self::Test => 0x629755,
+            Self::Excluded => 0xcc7832,
         })
         .into()
     }

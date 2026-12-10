@@ -27,7 +27,33 @@ use std::{
 pub(super) struct Launch {
     pub model: String,
     pub permission_mode: &'static str,
+    /// Keep Bedrock, Vertex, and Foundry settings from the inherited environment.
+    /// When false, the CLI uses the Anthropic account it is signed in to.
+    pub cloud_provider: bool,
 }
+
+/// Variables that route Claude Code to a cloud provider, or name that provider's
+/// model IDs. Removed unless the user opts into cloud providers.
+pub(super) const CLOUD_PROVIDER_ENV: &[&str] = &[
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+    "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+    "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "ANTHROPIC_VERTEX_BASE_URL",
+    "ANTHROPIC_VERTEX_PROJECT_ID",
+    "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_FOUNDRY_RESOURCE",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+];
 
 #[derive(Clone)]
 pub(super) struct Client(Arc<Inner>);
@@ -258,27 +284,43 @@ pub(super) fn cli_command(
     launch: &Launch,
     path: Option<OsString>,
 ) -> Result<Command> {
+    let mut command = base_command(executable, root, launch.cloud_provider, path)?;
+    command.args([
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        // Route tool permission prompts to this client as control requests.
+        "--permission-prompt-tool",
+        "stdio",
+        "--permission-mode",
+        launch.permission_mode,
+    ]);
+    if !launch.model.trim().is_empty() {
+        command.args(["--model", launch.model.trim()]);
+    }
+    Ok(command)
+}
+
+/// `claude` in the project directory with the environment the panel controls.
+fn base_command(
+    executable: &str,
+    root: &Path,
+    cloud_provider: bool,
+    path: Option<OsString>,
+) -> Result<Command> {
     let mut command = Command::new(executable);
     command
-        .args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            // Route tool permission prompts to this client as control requests.
-            "--permission-prompt-tool",
-            "stdio",
-            "--permission-mode",
-            launch.permission_mode,
-        ])
         .current_dir(root)
         // A parent Claude Code session must not make the child think it is nested.
         .env_remove("CLAUDECODE");
-    if !launch.model.trim().is_empty() {
-        command.args(["--model", launch.model.trim()]);
+    if !cloud_provider {
+        for name in CLOUD_PROVIDER_ENV {
+            command.env_remove(name);
+        }
     }
     // npm's launcher uses /usr/bin/env node. GUI apps do not inherit nvm's PATH.
     // Keep the original bin directory: canonicalizing the npm symlink loses Node.
@@ -362,4 +404,82 @@ pub(super) async fn read_message<R: smol::io::AsyncBufRead + Unpin>(
             return Ok(serde_json::from_str(&line)?);
         }
     }
+}
+
+pub(super) fn auth_command(
+    executable: &str,
+    root: &Path,
+    cloud_provider: bool,
+    path: Option<OsString>,
+    args: &[&str],
+) -> Result<Command> {
+    let mut command = base_command(executable, root, cloud_provider, path)?;
+    command.arg("auth").args(args);
+    Ok(command)
+}
+
+/// `claude auth status --json`: whether the CLI is signed in with this environment.
+pub(super) async fn auth_status(
+    executable: &str,
+    root: &Path,
+    cloud_provider: bool,
+) -> Result<Value> {
+    let command = auth_command(
+        executable,
+        root,
+        cloud_provider,
+        std::env::var_os("PATH"),
+        &["status", "--json"],
+    )?;
+    let output = smol::process::Command::from(command)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .or(async {
+            smol::Timer::after(Duration::from_secs(20)).await;
+            Err(std::io::Error::other("timed out"))
+        })
+        .await
+        .context("Could not check Claude sign-in")?;
+    // Signed-out status exits non-zero but still prints JSON.
+    serde_json::from_slice(&output.stdout).with_context(|| {
+        format!(
+            "Could not read Claude sign-in status: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+    })
+}
+
+/// `claude auth login`: opens the browser and waits for the sign-in to finish.
+/// Dropping the future stops the sign-in.
+pub(super) async fn sign_in(executable: &str, root: &Path, cloud_provider: bool) -> Result<()> {
+    let command = auth_command(
+        executable,
+        root,
+        cloud_provider,
+        std::env::var_os("PATH"),
+        &["login"],
+    )?;
+    let output = smol::process::Command::from(command)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .or(async {
+            smol::Timer::after(Duration::from_secs(600)).await;
+            Err(std::io::Error::other("Sign-in timed out after 10 minutes"))
+        })
+        .await
+        .context("Could not start Claude sign-in")?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout).trim(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    ensure!(
+        output.status.success(),
+        "Claude sign-in failed ({}): {}",
+        output.status,
+        text.trim()
+    );
+    Ok(())
 }

@@ -335,8 +335,17 @@ project directory and talks to it over stdio with its stream-json protocol, the 
 Claude Agent SDKs use. Showing Claude hides the Codex panel and vice versa; only one agent can
 work at a time. **Settings → Claude** configures the executable, default model, and read-only
 mode. If a GUI launch cannot find `claude`, enter its absolute path (`command -v claude`).
-Claude Code manages credentials; if you are not signed in, run `claude auth login` in the
-Terminal tab. Tiny Editor does not copy or store authentication tokens.
+By default the panel uses the Anthropic account Claude Code is signed in to (Claude
+subscription or Console), even if the shell that started Tiny Editor exports Amazon Bedrock,
+Google Vertex AI, or Microsoft Foundry settings: it removes variables such as
+`CLAUDE_CODE_USE_BEDROCK`, `AWS_BEARER_TOKEN_BEDROCK`, and `ANTHROPIC_MODEL` from the CLI's
+environment. Turn on **Use Bedrock / Vertex / Foundry from the environment** in Settings → Claude
+to pass them through instead. **Connect** checks `claude auth status` first; if the CLI is not
+signed in, **Sign in** runs `claude auth login`, which opens the browser, and connects when it
+finishes. Claude Code stores the credentials; Tiny Editor does not copy or store tokens.
+The CLI retries failed requests for a while without reporting them, so after 20 seconds without
+output the status line says so; authentication, billing, and rate-limit failures are explained
+in the panel.
 
 Send a task to stream replies; tool calls (commands, reads, edits, searches, subagents) appear
 as compact rows that expand to show their input and output. By default Claude may edit files

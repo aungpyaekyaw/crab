@@ -16,7 +16,10 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 use state::{Approval, Conversation};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// A pending AskUserQuestion request: request id, tool input, and one answer
 /// field per question.
@@ -41,9 +44,16 @@ pub(crate) struct ClaudePanel {
     question: Option<PendingQuestion>,
     error: Option<String>,
     working: bool,
+    /// The CLI reported that it is not signed in with the panel's environment.
+    signed_out: bool,
+    /// A running `claude auth login`; dropping it stops the sign-in.
+    login: Option<Task<()>>,
+    /// When the CLI last sent anything during the running turn.
+    last_activity: Option<Instant>,
     scroll: ScrollHandle,
     _operation: Option<Task<()>>,
     _events: Option<Task<()>>,
+    _ticker: Option<Task<()>>,
 }
 impl EventEmitter<PanelEvent> for ClaudePanel {}
 impl ClaudePanel {
@@ -66,10 +76,20 @@ impl ClaudePanel {
             question: None,
             error: None,
             working: false,
+            signed_out: false,
+            login: None,
+            last_activity: None,
             scroll: ScrollHandle::new(),
             _operation: None,
             _events: None,
+            _ticker: None,
         }
+    }
+    /// Seconds without output from the CLI during a running turn, once long
+    /// enough to mention. The CLI retries failed requests silently.
+    fn quiet_for(&self) -> Option<u64> {
+        let elapsed = self.last_activity?.elapsed().as_secs();
+        (self.conversation.running && elapsed >= 20).then_some(elapsed)
     }
     fn config(cx: &App) -> ClaudeConfig {
         cx.try_global::<Settings>()
@@ -80,7 +100,7 @@ impl ClaudePanel {
         self.conversation.running || self.working
     }
     pub fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || self.root.is_none() || self.client.is_some() {
+        if self.busy() || self.root.is_none() || self.client.is_some() || self.login.is_some() {
             return;
         }
         self.connect(window, cx);
@@ -181,26 +201,49 @@ impl ClaudePanel {
         let launch = Launch {
             model: config.model.clone(),
             permission_mode: state::permission_mode(&config),
+            cloud_provider: config.cloud_provider,
         };
         if self.model.is_empty() || !self.models.iter().any(|(m, _)| *m == self.model) {
             self.model = config.model.clone();
         }
         self.working = true;
         self.error = None;
+        self.signed_out = false;
         self.account = "Connecting…".into();
         self._operation = Some(cx.spawn_in(window, async move |this, cx| {
             let started = launch.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { Client::start(&config.executable, &root, &started).await })
+                .spawn(async move {
+                    // Older CLIs without `auth status` still start; the first turn
+                    // then reports any sign-in problem.
+                    let status = client::auth_status(&config.executable, &root, started.cloud_provider)
+                        .await
+                        .unwrap_or(Value::Null);
+                    if status["loggedIn"] == false {
+                        return Ok(None);
+                    }
+                    let (client, events, init) =
+                        Client::start(&config.executable, &root, &started).await?;
+                    Ok::<_, anyhow::Error>(Some((client, events, init, status)))
+                })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.working = false;
                 match result {
-                    Ok((client, events, init)) => {
+                    Ok(None) => {
+                        this.signed_out = true;
+                        this.account = "Not signed in".into();
+                        this.error = Some(if launch.cloud_provider {
+                            "Claude Code is not signed in with the cloud-provider settings from the environment. Check them, or turn off “Use Bedrock / Vertex / Foundry” in Settings → Claude.".into()
+                        } else {
+                            "Sign in to your Anthropic account (Claude subscription or Console) to use Claude.".into()
+                        });
+                    }
+                    Ok(Some((client, events, init, status))) => {
                         this.client = Some(client);
                         this.active = launch;
-                        this.account = state::account(&init);
+                        this.account = state::account(&init, &status);
                         this.models = state::models(&init);
                         this._events = Some(cx.spawn_in(window, async move |this, cx| {
                             while let Ok(event) = events.recv().await {
@@ -223,6 +266,44 @@ impl ClaudePanel {
                 cx.notify();
             });
         }));
+        cx.notify();
+    }
+    /// Runs `claude auth login`, which opens the browser, then connects.
+    fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.login.is_some() || self.busy() {
+            return;
+        }
+        let Some(root) = self.root.clone() else {
+            self.fail("Open a project directory first.", cx);
+            return;
+        };
+        let config = Self::config(cx);
+        self.error = None;
+        self.account = "Finish signing in in your browser…".into();
+        self.login = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    client::sign_in(&config.executable, &root, config.cloud_provider).await
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.login = None;
+                match result {
+                    Ok(()) => this.connect(window, cx),
+                    Err(e) => {
+                        this.account = "Not signed in".into();
+                        this.error = Some(format!("{e:#}"));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+    fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.login = None;
+        self.account = "Sign-in cancelled".into();
         cx.notify();
     }
     fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -269,6 +350,24 @@ impl ClaudePanel {
         self.error = None;
         self.working = true;
         self.scroll.scroll_to_bottom();
+        self.last_activity = Some(Instant::now());
+        // Re-render once a second so the status line can report a long silence.
+        self._ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let running = this
+                    .update(cx, |this, cx| {
+                        if this.quiet_for().is_some() {
+                            cx.notify();
+                        }
+                        this.conversation.running
+                    })
+                    .unwrap_or(false);
+                if !running {
+                    break;
+                }
+            }
+        }));
         cx.emit(PanelEvent::Busy(true));
         self._operation = Some(cx.spawn_in(window, async move |this, cx| {
             let configure = (set_mode, set_model.clone());
@@ -408,6 +507,7 @@ impl ClaudePanel {
         cx.notify();
     }
     fn receive(&mut self, message: Value, window: &mut Window, cx: &mut Context<Self>) {
+        self.last_activity = Some(Instant::now());
         match message["type"].as_str().unwrap_or("") {
             "_transport_error" => {
                 let error = message["message"]

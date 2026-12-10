@@ -120,6 +120,8 @@ impl Render for ClaudePanel {
                 .child(Button::new("claude-close").ghost().small().label("Hide").on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Close)))))
             .child(h_flex().gap_2().flex_wrap()
                 .child(Button::new("claude-connect").small().label(if connected{"Disconnect"}else if self.working{"Cancel"}else{"Connect"}).on_click(cx.listener(|this,_,window,cx|if this.client.is_some() || this.working{this.disconnect(cx)}else{this.connect(window,cx)})))
+                .when(self.signed_out && !connected && self.login.is_none(),|view|view.child(Button::new("claude-sign-in").small().primary().label("Sign in").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.sign_in(window,cx)))))
+                .when(self.login.is_some(),|view|view.child(Button::new("claude-cancel-sign-in").small().label("Cancel sign-in").on_click(cx.listener(|this,_,_,cx|this.cancel_sign_in(cx)))))
                 .child(Label::new(self.account.clone()).id("claude-account").text_xs().text_color(cx.theme().muted_foreground).truncate()))
             .child(h_flex().gap_2().flex_wrap()
                 .child(Button::new("claude-new-chat").small().label("New chat").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.new_chat(window,cx))))
@@ -154,7 +156,12 @@ impl Render for ClaudePanel {
             .when_some(self.attachment.as_ref(),|view,text|view.child(h_flex().gap_2().child(Label::new(format!("Attached: {}",text.lines().next().unwrap_or("Editor context"))).id("claude-attachment").text_xs().flex_1().truncate())
                 .child(Button::new("claude-remove-attachment").ghost().xsmall().label("Remove").disabled(busy).on_click(cx.listener(|this,_,_,cx|{this.attachment=None;cx.notify();})))))
             .child(Textarea::new(&self.prompt).aria_label("Message Claude").disabled(busy))
-            .child(h_flex().gap_2().child(Label::new(if self.conversation.running{"Working · project editors are read-only"}else if self.working{"Please wait…"}else{"Ready"}).id("claude-status").text_xs().flex_1())
+            .child(h_flex().gap_2().child(Label::new(match self.quiet_for() {
+                    Some(seconds) => format!("No response from Claude for {seconds}s · it may be retrying a failed request"),
+                    None if self.conversation.running => "Working · project editors are read-only".into(),
+                    None if self.working => "Please wait…".into(),
+                    None => "Ready".into(),
+                }).id("claude-status").text_xs().flex_1())
                 .child(Button::new("claude-stop").small().label("Stop").disabled(!self.conversation.running).on_click(cx.listener(|this,_,window,cx|this.stop(window,cx))))
                 .child(Button::new("claude-send").primary().small().label("Send").disabled(!connected || busy).on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Send)))))
     }
