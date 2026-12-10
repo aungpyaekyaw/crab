@@ -6,10 +6,22 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-actions!(tiny_editor, [OpenDirectory, SaveFile, Quit, ShowGitLog]);
+actions!(
+    tiny_editor,
+    [OpenDirectory, SaveFile, Quit, ShowGitLog, ShowCommitPanel]
+);
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-0"
+            } else {
+                "alt-0"
+            },
+            ShowCommitPanel,
+            None,
+        ),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-9"
@@ -53,7 +65,10 @@ pub(crate) fn init(cx: &mut App) {
             MenuItem::action("Open Directory…", OpenDirectory),
             MenuItem::action("Save", SaveFile),
         ]),
-        Menu::new("View").items([MenuItem::action("Git Log", ShowGitLog)]),
+        Menu::new("View").items([
+            MenuItem::action("Git Log", ShowGitLog),
+            MenuItem::action("Commit", ShowCommitPanel),
+        ]),
     ]);
 }
 
@@ -78,6 +93,9 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
             Button::new("view-menu")
                 .ghost()
                 .label("View")
-                .dropdown_menu(|menu, _, _| menu.menu("Git Log", Box::new(ShowGitLog))),
+                .dropdown_menu(|menu, _, _| {
+                    menu.menu("Git Log", Box::new(ShowGitLog))
+                        .menu("Commit", Box::new(ShowCommitPanel))
+                }),
         )
 }
