@@ -34,6 +34,40 @@ impl ChangeView {
             _load: None,
         }
     }
+    pub(crate) fn matches(&self, request: &DiffRequested) -> bool {
+        self.request.as_ref().is_some_and(|open| {
+            open.root == request.root
+                && open.change.path == request.change.path
+                && open.change.group == request.change.group
+        })
+    }
+    pub(crate) fn is_patch(&self, title: &str) -> bool {
+        self.title.as_deref() == Some(title)
+    }
+    pub(crate) fn path(&self) -> Option<std::path::PathBuf> {
+        self.request
+            .as_ref()
+            .map(|request| request.root.join(&request.change.path))
+    }
+    pub(crate) fn title(&self) -> String {
+        self.title.clone().unwrap_or_else(|| {
+            self.request.as_ref().map_or_else(String::new, |request| {
+                format!("{} · {}", request.change.path, request.change.group.name())
+            })
+        })
+    }
+    pub(crate) fn tab_title(&self) -> String {
+        self.request.as_ref().map_or_else(
+            || self.title(),
+            |request| {
+                let name = std::path::Path::new(&request.change.path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                format!("{name} · {} diff", request.change.group.name())
+            },
+        )
+    }
     pub(crate) fn open(&mut self, request: DiffRequested, cx: &mut Context<Self>) {
         self.title = None;
         self.request = Some(request);
@@ -88,11 +122,7 @@ impl ChangeView {
 }
 impl Render for ChangeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.title.clone().unwrap_or_else(|| {
-            self.request.as_ref().map_or_else(String::new, |request| {
-                format!("{} · {}", request.change.path, request.change.group.name())
-            })
-        });
+        let title = self.title();
         let conflicted = self
             .request
             .as_ref()

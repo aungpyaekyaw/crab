@@ -669,3 +669,177 @@ fn language_service_startup_errors_reach_the_bottom_log(cx: &mut TestAppContext)
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn commit_files_and_diffs_share_tabs_and_update_the_status_path(cx: &mut TestAppContext) {
+    use std::{fs, process::Command};
+    let directory = crate::test_support::TestDirectory::new();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&directory.0)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "--initial-branch=main", "--template="]);
+    let path = directory.0.join("changed.txt");
+    let other = directory.0.join("normal.txt");
+    fs::write(&path, "original\n").unwrap();
+    fs::write(&other, "normal file\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "Initial"]);
+    fs::write(&path, "staged\n").unwrap();
+    git(&["add", "changed.txt"]);
+    fs::write(&path, "working\n").unwrap();
+    cx.update(gpui_kit::init);
+    let mut workspace = None;
+    let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        view.update(cx, |workspace, cx| {
+            workspace.commit_visible = true;
+            workspace.commit_panel.update(cx, |panel, cx| {
+                panel.set_directory(directory.0.clone(), window, cx)
+            });
+            workspace
+                .editor
+                .update(cx, |editor, cx| editor.open_file(&other, window, cx));
+        });
+        workspace = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let workspace = workspace.unwrap();
+    cx.run_until_parked();
+    let assert_path =
+        |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, path: &std::path::Path| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("current-file-path").value(),
+                Some(path.canonicalize().unwrap().to_str().unwrap())
+            );
+            assert!(
+                window.find("current-file-path").bounds().left()
+                    >= window.find("current-branch").bounds().right()
+            );
+        };
+    cx.update_window(handle.into(), |_, window, cx| {
+        assert_path(window, cx, &other);
+        window.within("Unstaged").click(("change-file", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        assert_path(window, cx, &path);
+        assert!(window.within("file-tabs").find(0usize).visible());
+        assert!(window.find("diff-body").visible());
+        assert_eq!(
+            window.find("diff-title").value(),
+            Some("changed.txt · Unstaged")
+        );
+        window.within("file-tabs").click(0usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        assert_path(window, cx, &other);
+        assert!(window.find_by_label("File contents").visible());
+        window
+            .within("Unstaged")
+            .right_click(("change-file", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(1usize).label(),
+            Some("Edit file")
+        );
+        window.within("popup-menu").click(1usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        assert_path(window, cx, &path);
+        assert!(window.find_by_label("File contents").visible());
+        assert!(
+            workspace
+                .read(cx)
+                .editor
+                .read(cx)
+                .codex_context(cx)
+                .unwrap()
+                .ends_with("working\n")
+        );
+        window.within("Staged").click(("change-file", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("diff-title").value(),
+            Some("changed.txt · Staged")
+        );
+        assert!(window.within("file-tabs").find(3usize).visible());
+        window.within("Unstaged").click(("change-file", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("diff-title").value(),
+            Some("changed.txt · Unstaged")
+        );
+        assert!(
+            window.within("file-tabs").try_find(4usize).is_none(),
+            "Reopening a diff must reuse its tab"
+        );
+        window.click("close-diff", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find_by_label("File contents").visible());
+        assert!(window.within("file-tabs").try_find(3usize).is_none());
+        // Closing a background file keeps the active working copy and its path.
+        window.click(("close-tab", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        assert_path(window, cx, &path);
+        window.click(("close-tab", 1usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("close-tab", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("current-file-path").value().unwrap_or(""), "");
+        assert!(window.try_find(("close-tab", 0usize)).is_none());
+    })
+    .unwrap();
+}

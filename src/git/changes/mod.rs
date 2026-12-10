@@ -24,6 +24,8 @@ pub(crate) use data::{Status, read_tree_status};
 pub(crate) use operations::{Operation, OperationFinished, OperationRequested};
 pub(crate) use view::{ChangeView, CloseDiff};
 
+pub(crate) struct EditFileRequested(pub PathBuf);
+
 pub(crate) struct CommitPanel {
     directory: Option<PathBuf>,
     checked: HashSet<(Group, String)>,
@@ -41,6 +43,7 @@ pub(crate) struct CommitPanel {
     scroll: ScrollHandle,
 }
 impl EventEmitter<DiffRequested> for CommitPanel {}
+impl EventEmitter<EditFileRequested> for CommitPanel {}
 impl EventEmitter<OperationRequested> for CommitPanel {}
 impl EventEmitter<OperationFinished> for CommitPanel {}
 
@@ -343,6 +346,7 @@ impl CommitPanel {
                     Group::Staged => rgb(0x6ea8fe),
                     Group::Unstaged => rgb(0xef7d95),
                 };
+                let edit_path = request.root.join(&change.path);
                 let check_path = change.path.clone();
                 let menu_change = change.clone();
                 let panel = cx.entity().downgrade();
@@ -416,6 +420,17 @@ impl CommitPanel {
                                     )
                                 });
                             }),
+                        );
+                        let edit_panel = panel.clone();
+                        let edit_path = edit_path.clone();
+                        let menu = menu.item(
+                            PopupMenuItem::new("Edit file")
+                                .disabled(busy || !edit_path.is_file())
+                                .on_click(move |_, _, cx| {
+                                    let _ = edit_panel.update(cx, |_, cx| {
+                                        cx.emit(EditFileRequested(edit_path.clone()))
+                                    });
+                                }),
                         );
                         if group == Group::Staged {
                             return menu;

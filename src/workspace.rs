@@ -18,8 +18,7 @@ use crate::{
         GitLog, MergeRequest, RepositoryChanged,
         branch::BranchBar,
         changes::{
-            ChangeView, CloseDiff, CommitPanel, DiffRequested, OperationFinished,
-            OperationRequested,
+            CommitPanel, DiffRequested, EditFileRequested, OperationFinished, OperationRequested,
         },
     },
     menu::{
@@ -42,9 +41,7 @@ pub(crate) struct Workspace {
     editor_log: Entity<LogPanel>,
     commit_panel: Entity<CommitPanel>,
     branch_bar: Entity<BranchBar>,
-    change_view: Entity<ChangeView>,
     commit_visible: bool,
-    diff_visible: bool,
     codex: Entity<CodexPanel>,
     codex_visible: bool,
     claude: Entity<ClaudePanel>,
@@ -66,7 +63,6 @@ impl Workspace {
         let editor_log = cx.new(LogPanel::new);
         let commit_panel = cx.new(|cx| CommitPanel::new(window, cx));
         let branch_bar = cx.new(|_| BranchBar::new());
-        let change_view = cx.new(ChangeView::new);
         let codex = cx.new(|cx| CodexPanel::new(window, cx));
         let claude = cx.new(|cx| ClaudePanel::new(window, cx));
         let subscriptions = vec![
@@ -87,7 +83,7 @@ impl Workspace {
                     PanelEvent::Attach => { let context=this.editor.read(cx).codex_context(cx); panel.update(cx,|panel,cx|panel.attach(context,cx)); }
                     PanelEvent::Busy(busy) => this.lock_editors(*busy, cx),
                     PanelEvent::FilesChanged(root) => this.files_changed(root, window, cx),
-                    PanelEvent::Review(patch) => {this.change_view.update(cx,|view,cx|view.open_patch("Codex · changes from this turn",patch,cx));this.diff_visible=true;}
+                    PanelEvent::Review(patch) => this.editor.update(cx, |editor, cx| editor.open_patch("Codex · changes from this turn", patch, window, cx)),
                     PanelEvent::Close => this.codex_visible=false,
                 }
                 cx.notify();
@@ -111,17 +107,17 @@ impl Workspace {
             cx.subscribe_in(
                 &commit_panel,
                 window,
-                |this, _, request: &DiffRequested, _, cx| {
-                    if this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
-                        this.change_view
-                            .update(cx, |view, cx| view.open(request.clone(), cx));
-                        this.diff_visible = true;
-                    } else {
-                        this.diff_visible = false;
-                    }
-                    cx.notify();
+                |this, _, request: &DiffRequested, window, cx| {
+                    this.editor.update(cx, |editor, cx| editor.open_diff(request.clone(), window, cx));
                 },
             ),
+            cx.subscribe_in(&commit_panel, window, |this, _, request: &EditFileRequested, window, cx| {
+                this.editor.update(cx, |editor, cx| editor.open_file(&request.0, window, cx));
+            }),
+            cx.observe(&editor, |this, editor, cx| {
+                let path = editor.read(cx).active_path(cx);
+                this.branch_bar.update(cx, |bar, cx| bar.set_file_path(path, cx));
+            }),
             cx.subscribe_in(&commit_panel, window, |this, panel, request: &OperationRequested, window, cx| {
                 if this.agent_busy(cx) || this.git_log.read(cx).merge_busy(cx) || panel.read(cx).busy() {
                     panel.update(cx, |panel, cx| panel.fail("Wait for the current agent or Git operation to finish.", cx));
@@ -145,11 +141,7 @@ impl Workspace {
                     this.git_log.update(cx, |log, cx| log.set_directory(root.clone(), cx));
                     this.branch_bar.update(cx, |bar, cx| bar.set_directory(root, cx));
                 }
-                if this.diff_visible { this.change_view.update(cx, |view, cx| view.refresh(cx)); }
-                cx.notify();
-            }),
-            cx.subscribe(&change_view, |this, _, _: &CloseDiff, cx| {
-                this.diff_visible = false;
+                this.editor.update(cx, |editor, cx| editor.refresh_diffs(cx));
                 cx.notify();
             }),
             cx.subscribe_in(
@@ -184,13 +176,10 @@ impl Workspace {
                     this.project_panel
                         .update(cx, |panel, cx| panel.refresh_after_merge(&event.0, cx));
                     this.commit_panel.update(cx, |panel, cx| panel.refresh(cx));
-                    if this.diff_visible {
-                        this.change_view.update(cx, |view, cx| view.refresh(cx));
-                    }
+                    this.editor.update(cx, |editor, cx| editor.refresh_diffs(cx));
                 },
             ),
             cx.subscribe_in(&project_panel, window, |this, _, event: &DirectoryOpened, window, cx| {
-                this.diff_visible = false;
                 this.project_root=Some(event.0.clone());
                 this.branch_bar.update(cx, |bar, cx| bar.set_directory(event.0.clone(), cx));
                 this.codex.update(cx,|panel,cx|{
@@ -213,7 +202,6 @@ impl Workspace {
                 &project_panel,
                 window,
                 |this, _, event: &FileSelected, window, cx| {
-                    this.diff_visible = false;
                     this.editor
                         .update(cx, |editor, cx| editor.open_file(&event.0, window, cx));
                     cx.notify();
@@ -222,9 +210,7 @@ impl Workspace {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() && this.commit_visible {
                     this.commit_panel.update(cx, |panel, cx| panel.refresh(cx));
-                    if this.diff_visible {
-                        this.change_view.update(cx, |view, cx| view.refresh(cx));
-                    }
+                    this.editor.update(cx, |editor, cx| editor.refresh_diffs(cx));
                 }
                 if !window.is_window_active() {
                     this.double_shift.reset();
@@ -267,9 +253,7 @@ impl Workspace {
             editor_log,
             commit_panel,
             branch_bar,
-            change_view,
             commit_visible: false,
-            diff_visible: false,
             codex,
             codex_visible: false,
             claude,
@@ -310,7 +294,6 @@ impl Workspace {
                     == Some(&result.root)
                 {
                     window.close_dialog(cx);
-                    this.diff_visible = false;
                     this.editor.update(cx, |editor, cx| {
                         editor.open_file_at(&result.path, result.line, window, cx)
                     });
@@ -415,13 +398,11 @@ impl Render for Workspace {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::search_project))
             .on_action(cx.listener(|this, _: &FindInFile, window, cx| {
-                this.diff_visible = false;
                 this.editor
                     .update(cx, |editor, cx| editor.find(false, window, cx));
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ReplaceInFile, window, cx| {
-                this.diff_visible = false;
                 this.editor
                     .update(cx, |editor, cx| editor.find(true, window, cx));
                 cx.notify();
@@ -478,10 +459,8 @@ impl Render for Workspace {
                 crate::settings::open(this.project_root.clone(), window, cx)
             }))
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| {
-                if !this.diff_visible {
-                    this.editor
-                        .update(cx, |editor, cx| editor.format_active(window, cx));
-                }
+                this.editor
+                    .update(cx, |editor, cx| editor.format_active(window, cx));
             }))
             .size_full()
             .bg(cx.theme().background)
@@ -563,15 +542,7 @@ impl Render for Workspace {
                                                     .size_range(px(100.)..Pixels::MAX)
                                                     .child(
                                                         div().flex_1().min_w_0().h_full().child(
-                                                            if self.diff_visible {
-                                                                self.change_view
-                                                                    .clone()
-                                                                    .into_any_element()
-                                                            } else {
-                                                                self.editor
-                                                                    .clone()
-                                                                    .into_any_element()
-                                                            },
+                                                            self.editor.clone(),
                                                         ),
                                                     ),
                                             ),

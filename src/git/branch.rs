@@ -10,6 +10,7 @@ use std::{
 
 pub(crate) struct BranchBar {
     label: String,
+    file_path: Option<PathBuf>,
     _poll: Option<Task<()>>,
 }
 
@@ -29,7 +30,14 @@ impl BranchBar {
     pub fn new() -> Self {
         Self {
             label: "No project selected".into(),
+            file_path: None,
             _poll: None,
+        }
+    }
+    pub(crate) fn set_file_path(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.file_path != path {
+            self.file_path = path;
+            cx.notify();
         }
     }
     pub fn set_directory(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
@@ -68,6 +76,8 @@ impl Render for BranchBar {
             .w_full()
             .flex_shrink_0()
             .px_3()
+            .gap_3()
+            .overflow_hidden()
             .border_t_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().tokens.sidebar)
@@ -76,6 +86,19 @@ impl Render for BranchBar {
                     .id("current-branch")
                     .text_xs()
                     .truncate(),
+            )
+            .child(
+                Label::new(
+                    self.file_path
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default(),
+                )
+                .id("current-file-path")
+                .text_xs()
+                .flex_1()
+                .min_w_0()
+                .truncate(),
             )
     }
 }

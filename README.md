@@ -9,16 +9,19 @@ Switch the left sidebar to **Commit** to see **Staged** filenames in blue and
 Cmd+0 on macOS / Alt+0 elsewhere also opens it. A partially staged file appears
 in both groups. Click a file for a read-only side-by-side diff: staged changes
 compare **HEAD → Index**, and unstaged changes compare **Index → Working tree**.
-Deleted lines are red and added lines are green. **Close** returns to your editor
-tabs. The file list refreshes every two seconds while visible; use the diff's
+Deleted lines are red and added lines are green. Diffs open as separate tabs beside
+normal files in the main editor; staged and unstaged diffs have distinct tabs.
+Switch tabs to return to editing, or use **Close** to close a diff. The file list refreshes every two seconds while visible; use the diff's
 **Refresh** button after external edits. Binary files and submodules display an
 explanation instead of a text diff.
 
-The bottom status bar shows the current Git branch, updating after branch changes.
+The bottom status bar shows the current Git branch and active file path, including
+the file being reviewed in a diff tab. The branch updates after branch changes.
 Detached HEAD shows its short commit ID; folders without Git show “No Git repository”.
 
-Each changed file has a checkbox. Right-click an unstaged file for **Add to stage**
-or **Delete** (with confirmation). Right-click **Unstaged (count)** to stage only
+Each changed file has a checkbox. Right-click a staged or unstaged file for
+**Edit file** to open its working copy in a normal editor tab (unavailable for
+missing files). Unstaged files also offer **Add to stage** and **Delete** (with confirmation). Right-click **Unstaged (count)** to stage only
 checked files; the group checkbox selects all. Staged files and their group offer
 **Unstage**, which preserves working files. Checkboxes select bulk actions;
 **Commit** and **Commit & Push** commit **all staged changes** using the message

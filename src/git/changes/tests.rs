@@ -227,10 +227,10 @@ fn checkboxes_bulk_stage_commit_and_delete_confirmation_work(cx: &mut TestAppCon
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.within("popup-menu").find(1usize).label(),
+            window.within("popup-menu").find(2usize).label(),
             Some("Delete")
         );
-        window.within("popup-menu").click(1usize, cx);
+        window.within("popup-menu").click(2usize, cx);
     })
     .unwrap();
     cx.run_until_parked();

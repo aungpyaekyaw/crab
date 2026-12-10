@@ -26,7 +26,7 @@ fn find_replace_is_per_file_undoable_and_respects_readonly(cx: &mut TestAppConte
         editor.update(cx, |editor, cx| {
             editor.open_file(&first, window, cx);
             editor.find(true, window, cx);
-            let input = editor.tabs[0].document.read(cx).input.clone();
+            let input = editor.tabs[0].document().unwrap().read(cx).input.clone();
             input.update(cx, |input, cx| {
                 assert!(input.search_session().open);
                 assert!(input.search_session().replace_mode);
@@ -57,7 +57,8 @@ fn find_replace_is_per_file_undoable_and_respects_readonly(cx: &mut TestAppConte
             editor.open_file(&second, window, cx);
             assert!(
                 !editor.tabs[1]
-                    .document
+                    .document()
+                    .unwrap()
                     .read(cx)
                     .input
                     .read(cx)
@@ -66,7 +67,8 @@ fn find_replace_is_per_file_undoable_and_respects_readonly(cx: &mut TestAppConte
             );
             assert_eq!(
                 editor.tabs[0]
-                    .document
+                    .document()
+                    .unwrap()
                     .read(cx)
                     .input
                     .read(cx)
@@ -77,7 +79,8 @@ fn find_replace_is_per_file_undoable_and_respects_readonly(cx: &mut TestAppConte
             editor.set_agent_lock(Some(directory.0.canonicalize().unwrap()), cx);
             editor.find(true, window, cx);
             editor.tabs[1]
-                .document
+                .document()
+                .unwrap()
                 .read(cx)
                 .input
                 .clone()
@@ -121,7 +124,12 @@ fn opening_a_search_result_jumps_to_a_one_based_line_and_clamps_to_eof(cx: &mut 
             editor.open_file_at(&path, Some(54), window, cx)
         });
         window.render_frame(cx);
-        let input = editor.read(cx).tabs[0].document.read(cx).input.clone();
+        let input = editor.read(cx).tabs[0]
+            .document()
+            .unwrap()
+            .read(cx)
+            .input
+            .clone();
         assert!(
             input.read(cx).scroll_offset().y < gpui_kit::px(0.),
             "bounds {:?}, line height {:?}, cursor {:?}",
@@ -131,7 +139,7 @@ fn opening_a_search_result_jumps_to_a_one_based_line_and_clamps_to_eof(cx: &mut 
         );
         editor.update(cx, |editor, cx| {
             editor.open_file_at(&path, Some(54), window, cx);
-            let input = editor.tabs[0].document.read(cx).input.clone();
+            let input = editor.tabs[0].document().unwrap().read(cx).input.clone();
             assert_eq!(input.read(cx).cursor_position().line, 53);
             editor.open_file_at(&path, Some(999), window, cx);
             assert_eq!(editor.tabs.len(), 1);
@@ -165,7 +173,7 @@ fn agent_lock_blocks_edits_and_reloads_changes(cx: &mut TestAppContext) {
                 format!("File: {}\nbefore", path.display())
             );
             editor.set_agent_lock(Some(root.clone()), cx);
-            let input = editor.tabs[0].document.read(cx).input.clone();
+            let input = editor.tabs[0].document().unwrap().read(cx).input.clone();
             assert!(!input.read(cx).is_editable());
             fs::write(&path, "after").unwrap();
             editor.set_agent_lock(None, cx);
@@ -271,7 +279,7 @@ fn web_languages_use_webstorm_colors_and_keep_highlighting_after_edits(cx: &mut 
             editor.update(cx, |editor, cx| editor.open_file(&path, window, cx));
             window.render_frame(cx);
             let area = editor.read(cx);
-            let document = area.tabs[area.active.unwrap()].document.clone();
+            let document = area.tabs[area.active.unwrap()].document().unwrap().clone();
             let input = document.read(cx).input.clone();
             assert_eq!(input.read(cx).language_name(), language);
             let mut highlighter = SyntaxHighlighter::new(language);
@@ -381,7 +389,8 @@ fn tabs_keep_buffers_and_save_on_blur_and_close(cx: &mut TestAppContext) {
         );
         assert_ne!(
             editor.read(cx).tabs[0]
-                .document
+                .document()
+                .unwrap()
                 .read(cx)
                 .input
                 .read(cx)
@@ -420,7 +429,8 @@ fn tabs_keep_buffers_and_save_on_blur_and_close(cx: &mut TestAppContext) {
             assert_eq!(editor.active, Some(0));
             assert_eq!(
                 editor.tabs[0]
-                    .document
+                    .document()
+                    .unwrap()
                     .read(cx)
                     .input
                     .read(cx)
@@ -495,7 +505,7 @@ fn failed_saves_keep_edits_and_prevent_closing(cx: &mut TestAppContext) {
             editor.close(0, window, cx);
             assert!(!editor.save_all(cx));
             assert_eq!(editor.tabs.len(), 1);
-            let document = editor.tabs[0].document.read(cx);
+            let document = editor.tabs[0].document().unwrap().read(cx);
             assert!(document.dirty);
             assert!(document.error.is_some());
             assert_eq!(document.input.read(cx).value().as_ref(), "unsaved edits");
@@ -536,7 +546,8 @@ fn merge_refresh_updates_clean_buffers_and_preserves_unsaved_edits(cx: &mut Test
             editor.reload_clean_files(&directory.0.canonicalize().unwrap(), window, cx);
             assert_eq!(
                 editor.tabs[0]
-                    .document
+                    .document()
+                    .unwrap()
                     .read(cx)
                     .input
                     .read(cx)
@@ -552,7 +563,8 @@ fn merge_refresh_updates_clean_buffers_and_preserves_unsaved_edits(cx: &mut Test
         window.activate_window();
         editor.update(cx, |editor, cx| {
             editor.tabs[0]
-                .document
+                .document()
+                .unwrap()
                 .update(cx, |document, cx| document.focus(window, cx))
         });
         window.render_frame(cx);
@@ -572,7 +584,7 @@ fn merge_refresh_updates_clean_buffers_and_preserves_unsaved_edits(cx: &mut Test
     cx.update_window(handle.into(), |_, window, cx| {
         editor.update(cx, |editor, cx| {
             editor.reload_clean_files(&directory.0.canonicalize().unwrap(), window, cx);
-            let document = editor.tabs[0].document.read(cx);
+            let document = editor.tabs[0].document().unwrap().read(cx);
             assert!(document.dirty);
             assert_eq!(document.input.read(cx).value().as_ref(), "unsaved edits");
             assert!(!editor.save_all(cx));
@@ -580,4 +592,66 @@ fn merge_refresh_updates_clean_buffers_and_preserves_unsaved_edits(cx: &mut Test
     })
     .unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "external changes");
+}
+
+#[gpui_kit::test]
+fn diff_tabs_preserve_save_failures_and_patch_review_is_readonly(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let path = directory.0.join("file.txt");
+    fs::write(&path, "original").unwrap();
+    cx.update(gpui_kit::init);
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_file(&path, window, cx);
+            editor.tabs[0]
+                .document()
+                .unwrap()
+                .read(cx)
+                .input
+                .clone()
+                .update(cx, |input, cx| input.set_value("unsaved", window, cx));
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    fs::write(&path, "external").unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_patch("Review", "", window, cx);
+            assert_eq!(editor.tabs.len(), 1);
+            assert_eq!(editor.active, Some(0));
+            assert!(editor.tabs[0].document().unwrap().read(cx).dirty);
+        });
+    })
+    .unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    fs::write(&path, "original").unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.open_patch("Review", "", window, cx);
+            assert_eq!(editor.tabs.len(), 2);
+            assert_eq!(editor.active, Some(1));
+            assert!(editor.active_path(cx).is_none());
+            assert!(editor.codex_context(cx).is_err());
+            editor.find(true, window, cx);
+            editor.format_active(window, cx);
+            assert!(editor.save_all(cx));
+            editor.open_patch("Review", "", window, cx);
+            assert_eq!(editor.tabs.len(), 2);
+            editor.forget_deleted_file(&path.canonicalize().unwrap(), cx);
+            assert_eq!(editor.tabs.len(), 1);
+            assert_eq!(editor.active, Some(0));
+            editor.close(0, window, cx);
+            assert!(editor.active.is_none());
+        });
+    })
+    .unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "unsaved");
 }
