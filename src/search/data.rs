@@ -70,6 +70,10 @@ pub(super) async fn index(root: &Path) -> (Vec<Entry>, usize) {
                     && smol::fs::metadata(&path)
                         .await
                         .is_ok_and(|meta| meta.is_dir()));
+            let name = child.file_name();
+            if folder && (name.to_string_lossy().starts_with('.') || name == "node_modules") {
+                continue;
+            }
             if kind.is_dir() {
                 pending.push(path.clone());
             }

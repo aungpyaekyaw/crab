@@ -2,6 +2,47 @@ use super::{Approval, Client, CodexConfig, CodexPanel, Conversation, state, thre
 use gpui_kit::{AppContext, TestAppContext, px, size};
 use serde_json::json;
 
+#[gpui_kit::test]
+fn send_and_stop_stay_inside_a_small_panel(cx: &mut TestAppContext) {
+    use gpui_kit::{base::Root, test::TestWindowExt};
+    cx.update(gpui_kit::init);
+    let mut panel = None;
+    let handle = cx.open_window(size(px(400.), px(700.)), |window, cx| {
+        let view = cx.new(|cx| CodexPanel::new(window, cx));
+        panel = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let panel = panel.unwrap();
+    for viewport in [size(px(400.), px(700.)), size(px(260.), px(400.))] {
+        cx.simulate_window_resize(handle.into(), viewport);
+        for running in [false, true] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                panel.update(cx, |panel, cx| {
+                    panel.conversation.running = running;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                let bounds = window.find("codex-panel").bounds();
+                for id in ["codex-send", "codex-stop"] {
+                    let button = window.find(id);
+                    assert!(button.visible(), "{id}, {viewport:?}, running={running}");
+                    let button = button.bounds();
+                    assert!(
+                        button.left() >= bounds.left() && button.right() <= bounds.right(),
+                        "{id}: {button:?} outside {bounds:?}"
+                    );
+                    assert!(
+                        button.top() >= bounds.top() && button.bottom() <= bounds.bottom(),
+                        "{id}: {button:?} outside {bounds:?}"
+                    );
+                    assert!(button.size.width > px(0.) && button.size.height > px(0.));
+                }
+            })
+            .unwrap();
+        }
+    }
+}
+
 #[test]
 fn json_lines_reject_truncated_invalid_and_oversized_messages() {
     smol::block_on(async {

@@ -156,8 +156,8 @@ impl Render for CodexPanel {
             .when_some(self.attachment.as_ref(),|view,text|view.child(h_flex().gap_2().child(Label::new(format!("Attached: {}",text.lines().next().unwrap_or("Editor context"))).id("codex-attachment").text_xs().flex_1().truncate())
                 .child(Button::new("codex-remove-attachment").ghost().xsmall().label("Remove").disabled(busy).on_click(cx.listener(|this,_,_,cx|{this.attachment=None;cx.notify();})))))
             .child(Textarea::new(&self.prompt).aria_label("Message Codex").disabled(busy))
-            .child(h_flex().gap_2().child(Label::new(if self.conversation.running{"Working · project editors are read-only"}else if self.working{"Please wait…"}else{"Ready"}).id("codex-status").text_xs().flex_1())
-                .child(Button::new("codex-stop").small().label("Stop").disabled(!self.conversation.running).on_click(cx.listener(|this,_,window,cx|this.stop(window,cx))))
-                .child(Button::new("codex-send").primary().small().label("Send").disabled(!connected || busy).on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Send)))))
+            .child(h_flex().gap_2().flex_shrink_0().min_w_0().child(Label::new(if self.conversation.running{"Working · project editors are read-only"}else if self.working{"Please wait…"}else{"Ready"}).id("codex-status").text_xs().flex_1().min_w_0().truncate())
+                .child(Button::new("codex-stop").small().flex_shrink_0().label("Stop").disabled(!self.conversation.running).on_click(cx.listener(|this,_,window,cx|this.stop(window,cx))))
+                .child(Button::new("codex-send").primary().small().flex_shrink_0().label("Send").disabled(!connected || busy).on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Send)))))
     }
 }

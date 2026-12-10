@@ -8,32 +8,23 @@ fn matches(root: &std::path::Path, entries: &[data::Entry], query: &str) -> Vec<
 }
 
 #[test]
-fn project_search_includes_hidden_ignored_and_nested_paths_without_an_eight_result_limit() {
+fn project_search_includes_dotfiles_ignored_and_nested_paths_without_an_eight_result_limit() {
     let directory = TestDirectory::new();
-    for folder in [
-        "src/test",
-        "packages/app/src/test",
-        ".git/objects",
-        "node_modules/pkg",
-    ] {
+    for folder in ["src/test", "packages/app/src/test", "generated"] {
         fs::create_dir_all(directory.0.join(folder)).unwrap();
     }
     fs::write(directory.0.join("src/test/example.ts"), "test").unwrap();
     fs::write(directory.0.join("packages/app/src/test/example.ts"), "test").unwrap();
-    fs::write(directory.0.join(".gitignore"), "node_modules/").unwrap();
+    fs::write(directory.0.join(".gitignore"), "generated/").unwrap();
     for i in 0..12 {
-        fs::write(
-            directory.0.join(format!("node_modules/pkg/test-{i}.ts")),
-            "test",
-        )
-        .unwrap();
+        fs::write(directory.0.join(format!("generated/test-{i}.ts")), "test").unwrap();
     }
     let (entries, unreadable) = smol::block_on(data::index(&directory.0));
     assert_eq!(unreadable, 0);
     assert!(
         entries
             .iter()
-            .any(|entry| entry.path == std::path::Path::new(".git/objects") && entry.folder)
+            .any(|entry| entry.path == std::path::Path::new(".gitignore") && !entry.folder)
     );
     assert_eq!(matches(&directory.0, &entries, "test-").len(), 12);
     let results = matches(&directory.0, &entries, "/src/test/example.ts:54");
@@ -51,11 +42,49 @@ fn project_search_includes_hidden_ignored_and_nested_paths_without_an_eight_resu
 }
 
 #[test]
+fn project_search_excludes_hidden_and_node_modules_directories_at_every_depth() {
+    let directory = TestDirectory::new();
+    for folder in [
+        ".git/objects",
+        ".hidden",
+        "node_modules/pkg",
+        "src/.cache",
+        "packages/app/node_modules/pkg",
+    ] {
+        fs::create_dir_all(directory.0.join(folder)).unwrap();
+        fs::write(
+            directory.0.join(folder).join("excluded.txt"),
+            "excluded content",
+        )
+        .unwrap();
+    }
+    fs::create_dir_all(directory.0.join("src/node_modules_backup")).unwrap();
+    fs::write(
+        directory.0.join("src/node_modules_backup/visible.txt"),
+        "visible content",
+    )
+    .unwrap();
+    fs::write(directory.0.join("src/.env"), "visible content").unwrap();
+    let (entries, unreadable) = smol::block_on(data::index(&directory.0));
+    assert_eq!(unreadable, 0);
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry.path.components().all(|part| {
+                let name = part.as_os_str().to_string_lossy();
+                name != "node_modules" && (!name.starts_with('.') || name == ".env")
+            }))
+    );
+    assert!(matches(&directory.0, &entries, "excluded").is_empty());
+    assert_eq!(matches(&directory.0, &entries, "visible content").len(), 2);
+}
+
+#[test]
 fn content_matches_follow_paths_and_include_the_first_matching_line() {
     let directory = TestDirectory::new();
-    fs::create_dir(directory.0.join(".hidden")).unwrap();
+    fs::create_dir(directory.0.join("src")).unwrap();
     fs::write(directory.0.join("needle.txt"), "needle").unwrap();
-    let content_file = directory.0.join(".hidden/other.txt");
+    let content_file = directory.0.join("src/other.txt");
     fs::write(
         &content_file,
         "unrelated\r\n  A NEEDLE in text  \r\nneedle again",
@@ -69,7 +98,7 @@ fn content_matches_follow_paths_and_include_the_first_matching_line() {
     assert_eq!(results[0].preview, None);
     assert_eq!(
         entries[results[1].entry].path.to_str(),
-        Some(".hidden/other.txt")
+        Some("src/other.txt")
     );
     assert_eq!(results[1].line, Some(2));
     assert_eq!(results[1].preview.as_deref(), Some("A NEEDLE in text"));
@@ -152,6 +181,8 @@ fn indexing_lists_symlinks_without_following_cycles_or_external_directories() {
     fs::write(outside.0.join("outside.txt"), "outside").unwrap();
     std::os::unix::fs::symlink(&directory.0, directory.0.join("loop")).unwrap();
     std::os::unix::fs::symlink(&outside.0, directory.0.join("outside")).unwrap();
+    std::os::unix::fs::symlink(&outside.0, directory.0.join(".hidden")).unwrap();
+    std::os::unix::fs::symlink(&outside.0, directory.0.join("node_modules")).unwrap();
     let (entries, errors) = smol::block_on(data::index(&directory.0));
     assert_eq!(errors, 0);
     assert_eq!(entries.len(), 2);
