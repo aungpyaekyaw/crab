@@ -1,6 +1,6 @@
 use std::{fs::File, io::Read, path::Path};
 
-pub(super) fn read(path: &Path) -> anyhow::Result<String> {
+pub(crate) fn read(path: &Path) -> anyhow::Result<String> {
     let file = File::open(path)?;
     anyhow::ensure!(file.metadata()?.is_file(), "Choose a regular text file.");
     let mut text = String::new();

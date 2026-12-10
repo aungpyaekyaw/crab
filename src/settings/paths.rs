@@ -7,6 +7,7 @@ pub(super) enum PathKind {
     TypeScript,
     Service(Service),
     Codex,
+    Claude,
 }
 impl PathKind {
     pub fn name(self) -> &'static str {
@@ -15,6 +16,7 @@ impl PathKind {
             Self::TypeScript => "TypeScript runtime",
             Self::Service(service) => service.name(),
             Self::Codex => "Codex executable",
+            Self::Claude => "Claude executable",
         }
     }
     fn command(self) -> &'static str {
@@ -31,6 +33,13 @@ impl PathKind {
                     "codex.cmd"
                 } else {
                     "codex"
+                }
+            }
+            Self::Claude => {
+                if cfg!(windows) {
+                    "claude.exe"
+                } else {
+                    "claude"
                 }
             }
             Self::Service(service) => service.command(),
@@ -126,7 +135,11 @@ pub(super) fn discover(project: Option<PathBuf>) -> Vec<(PathKind, Vec<PathBuf>)
     #[cfg(unix)]
     bins.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
     if let Some(home) = dirs::home_dir() {
-        bins.extend([home.join(".volta/bin"), home.join(".local/bin")]);
+        bins.extend([
+            home.join(".volta/bin"),
+            home.join(".local/bin"),
+            home.join(".claude/local"),
+        ]);
         let nvm = std::env::var_os("NVM_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".nvm"));
@@ -178,6 +191,7 @@ pub(super) fn discover(project: Option<PathBuf>) -> Vec<(PathKind, Vec<PathBuf>)
         PathKind::Service(Service::Eslint),
         PathKind::Service(Service::Tailwind),
         PathKind::Codex,
+        PathKind::Claude,
     ];
     kinds
         .into_iter()

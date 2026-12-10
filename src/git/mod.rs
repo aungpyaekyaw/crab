@@ -13,8 +13,8 @@ use gpui_kit::{
     *,
 };
 
-pub(crate) mod changes;
 pub(crate) mod branch;
+pub(crate) mod changes;
 mod graph;
 mod history;
 mod merge;

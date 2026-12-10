@@ -4,7 +4,7 @@ use std::{fs, io::Write, path::PathBuf};
 
 mod dialog;
 mod paths;
-pub(crate) use dialog::{open, open_codex};
+pub(crate) use dialog::{open, open_claude, open_codex};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -97,6 +97,23 @@ impl Default for CodexConfig {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
+pub(crate) struct ClaudeConfig {
+    pub executable: String,
+    pub model: String,
+    pub read_only: bool,
+}
+impl Default for ClaudeConfig {
+    fn default() -> Self {
+        Self {
+            executable: "claude".into(),
+            model: String::new(),
+            read_only: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Config {
     pub node: String,
     pub typescript_sdk: String,
@@ -105,6 +122,7 @@ pub(crate) struct Config {
     pub eslint: Tool,
     pub tailwind: Tool,
     pub codex: CodexConfig,
+    pub claude: ClaudeConfig,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -116,6 +134,7 @@ impl Default for Config {
             eslint: Tool::default(),
             tailwind: Tool::default(),
             codex: CodexConfig::default(),
+            claude: ClaudeConfig::default(),
         }
     }
 }
@@ -142,6 +161,10 @@ impl Config {
             "Enter the Codex executable."
         );
         anyhow::ensure!(
+            !self.claude.executable.trim().is_empty(),
+            "Enter the Claude executable."
+        );
+        anyhow::ensure!(
             !self.node.trim().is_empty(),
             "Enter the Node.js executable."
         );
@@ -150,6 +173,8 @@ impl Config {
             &self.typescript_sdk,
             &self.codex.executable,
             &self.codex.model,
+            &self.claude.executable,
+            &self.claude.model,
         ]
         .into_iter()
         .chain(Service::ALL.iter().map(|s| &self.tool(*s).command))

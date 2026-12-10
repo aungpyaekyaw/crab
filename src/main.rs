@@ -1,4 +1,5 @@
 mod app;
+mod claude;
 mod codex;
 mod editor;
 mod editor_log;

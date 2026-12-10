@@ -228,6 +228,52 @@ fn codex_sidebar_fits_and_can_be_hidden(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn claude_sidebar_fits_replaces_codex_and_can_be_hidden(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.dispatch_action(Box::new(crate::menu::ShowCodex), cx);
+        window.dispatch_action(Box::new(crate::menu::ShowClaude), cx);
+    })
+    .unwrap();
+    for viewport in [size(px(1000.), px(700.)), size(px(480.), px(700.))] {
+        cx.simulate_window_resize(handle.into(), viewport);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("codex-panel").is_none());
+            let panel = window.find("claude-panel").bounds();
+            assert!(panel.left() >= px(0.));
+            assert_eq!(panel.right(), viewport.width);
+            assert_eq!(panel.bottom(), window.find("status-bar").bounds().top());
+            assert!(window.find("claude-send").bounds().bottom() <= viewport.height);
+            assert!(window.find("editor-area").bounds().right() <= panel.left());
+        })
+        .unwrap();
+    }
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("claude-close", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("claude-panel").is_none());
+        assert!(window.find("project-panel").visible());
+        window.dispatch_action(Box::new(crate::menu::ShowCodex), cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("codex-panel").visible());
+        assert!(window.try_find("claude-panel").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn codex_sidebar_can_be_resized_and_keeps_its_width_when_reopened(cx: &mut TestAppContext) {
     use gpui_kit::{MouseButton, point, test::TestEventExt};
     cx.update(gpui_kit::init);

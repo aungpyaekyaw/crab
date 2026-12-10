@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    claude::ClaudePanel,
     codex::{CodexPanel, PanelEvent},
     editor::EditorArea,
     editor_log::{EditorLog, LogPanel},
@@ -23,7 +24,8 @@ use crate::{
     },
     menu::{
         FindInFile, FormatDocument, NewWindow, OpenDirectory, Quit, ReplaceInFile, SaveFile,
-        SearchProject, ShowCodex, ShowCommitPanel, ShowEditorLog, ShowGitLog, ShowSettings,
+        SearchProject, ShowClaude, ShowCodex, ShowCommitPanel, ShowEditorLog, ShowGitLog,
+        ShowSettings,
     },
     project::{DirectoryOpened, FileSelected, ProjectPanel},
     search::{DoubleShift, OpenResult, ProjectSearch},
@@ -45,6 +47,8 @@ pub(crate) struct Workspace {
     diff_visible: bool,
     codex: Entity<CodexPanel>,
     codex_visible: bool,
+    claude: Entity<ClaudePanel>,
+    claude_visible: bool,
     project_root: Option<std::path::PathBuf>,
     double_shift: DoubleShift,
     _search_subscription: Option<Subscription>,
@@ -64,6 +68,7 @@ impl Workspace {
         let branch_bar = cx.new(|_| BranchBar::new());
         let change_view = cx.new(ChangeView::new);
         let codex = cx.new(|cx| CodexPanel::new(window, cx));
+        let claude = cx.new(|cx| ClaudePanel::new(window, cx));
         let subscriptions = vec![
             cx.observe_global::<EditorLog>(|this, cx| {
                 if !cx.global::<EditorLog>().entries.is_empty() {
@@ -75,18 +80,31 @@ impl Workspace {
                 match event {
                     PanelEvent::Send => {
                         if this.git_log.read(cx).merge_busy(cx) || this.commit_panel.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for the Git operation to finish.",cx)); }
+                        else if this.claude.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for Claude to finish before asking Codex to work.",cx)); }
                         else if this.editor.update(cx,|editor,cx|editor.save_all(cx)) { panel.update(cx,|panel,cx|panel.send(window,cx)); }
                         else { panel.update(cx,|panel,cx|panel.fail("Save failed. Resolve unsaved files before asking Codex to work.",cx)); }
                     }
                     PanelEvent::Attach => { let context=this.editor.read(cx).codex_context(cx); panel.update(cx,|panel,cx|panel.attach(context,cx)); }
-                    PanelEvent::Busy(busy) => { let root=if *busy {this.project_root.clone()}else{None}; this.editor.update(cx,|editor,cx|editor.set_agent_lock(root,cx)); }
-                    PanelEvent::FilesChanged(root) => {
-                        this.editor.update(cx,|editor,cx|editor.reload_clean_files(root,window,cx));
-                        this.project_panel.update(cx,|panel,cx|panel.refresh_after_merge(root,cx));
-                        this.commit_panel.update(cx,|panel,cx|panel.refresh(cx));
-                    }
+                    PanelEvent::Busy(busy) => this.lock_editors(*busy, cx),
+                    PanelEvent::FilesChanged(root) => this.files_changed(root, window, cx),
                     PanelEvent::Review(patch) => {this.change_view.update(cx,|view,cx|view.open_patch("Codex · changes from this turn",patch,cx));this.diff_visible=true;}
                     PanelEvent::Close => this.codex_visible=false,
+                }
+                cx.notify();
+            }),
+            cx.subscribe_in(&claude,window,|this,panel,event: &PanelEvent,window,cx|{
+                match event {
+                    PanelEvent::Send => {
+                        if this.git_log.read(cx).merge_busy(cx) || this.commit_panel.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for the Git operation to finish.",cx)); }
+                        else if this.codex.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for Codex to finish before asking Claude to work.",cx)); }
+                        else if this.editor.update(cx,|editor,cx|editor.save_all(cx)) { panel.update(cx,|panel,cx|panel.send(window,cx)); }
+                        else { panel.update(cx,|panel,cx|panel.fail("Save failed. Resolve unsaved files before asking Claude to work.",cx)); }
+                    }
+                    PanelEvent::Attach => { let context=this.editor.read(cx).codex_context(cx); panel.update(cx,|panel,cx|panel.attach(context,cx)); }
+                    PanelEvent::Busy(busy) => this.lock_editors(*busy, cx),
+                    PanelEvent::FilesChanged(root) => this.files_changed(root, window, cx),
+                    PanelEvent::Review(_) => {}
+                    PanelEvent::Close => this.claude_visible=false,
                 }
                 cx.notify();
             }),
@@ -105,8 +123,8 @@ impl Workspace {
                 },
             ),
             cx.subscribe_in(&commit_panel, window, |this, panel, request: &OperationRequested, window, cx| {
-                if this.codex.read(cx).busy() || this.git_log.read(cx).merge_busy(cx) || panel.read(cx).busy() {
-                    panel.update(cx, |panel, cx| panel.fail("Wait for the current Codex or Git operation to finish.", cx));
+                if this.agent_busy(cx) || this.git_log.read(cx).merge_busy(cx) || panel.read(cx).busy() {
+                    panel.update(cx, |panel, cx| panel.fail("Wait for the current agent or Git operation to finish.", cx));
                     return;
                 }
                 if !this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
@@ -138,8 +156,8 @@ impl Workspace {
                 &git_log,
                 window,
                 |this, log, request: &MergeRequest, window, cx| {
-                    if this.codex.read(cx).busy() || this.commit_panel.read(cx).busy() {
-                        log.update(cx,|log,cx|log.merge_error("Wait for Codex and Git operations before merging branches.",cx));
+                    if this.agent_busy(cx) || this.commit_panel.read(cx).busy() {
+                        log.update(cx,|log,cx|log.merge_error("Wait for agent and Git operations before merging branches.",cx));
                         return;
                     }
                     if this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
@@ -178,6 +196,10 @@ impl Workspace {
                 this.codex.update(cx,|panel,cx|{
                     panel.set_directory(event.0.clone(),cx);
                     if this.codex_visible { panel.opened(window,cx); }
+                });
+                this.claude.update(cx,|panel,cx|{
+                    panel.set_directory(event.0.clone(),cx);
+                    if this.claude_visible { panel.opened(window,cx); }
                 });
                 this.commit_panel
                     .update(cx, |panel, cx| panel.set_directory(event.0.clone(), window, cx));
@@ -250,6 +272,8 @@ impl Workspace {
             diff_visible: false,
             codex,
             codex_visible: false,
+            claude,
+            claude_visible: false,
             project_root: None,
             double_shift: DoubleShift::default(),
             _search_subscription: None,
@@ -306,8 +330,18 @@ impl Workspace {
         }
         if self.codex.read(cx).busy() {
             self.codex_visible = true;
+            self.claude_visible = false;
             self.codex.update(cx, |panel, cx| {
                 panel.fail("Stop Codex before changing projects.", cx)
+            });
+            cx.notify();
+            return;
+        }
+        if self.claude.read(cx).busy() {
+            self.claude_visible = true;
+            self.codex_visible = false;
+            self.claude.update(cx, |panel, cx| {
+                panel.fail("Stop Claude before changing projects.", cx)
             });
             cx.notify();
             return;
@@ -326,8 +360,37 @@ impl Workspace {
             && self.editor.update(cx, |editor, cx| editor.save_all(cx))
         {
             self.codex.update(cx, |panel, cx| panel.disconnect(cx));
+            self.claude.update(cx, |panel, cx| panel.disconnect(cx));
             cx.quit();
         }
+    }
+
+    fn agent_busy(&self, cx: &App) -> bool {
+        self.codex.read(cx).busy() || self.claude.read(cx).busy()
+    }
+
+    /// Project editors stay read-only while either agent works.
+    fn lock_editors(&mut self, busy: bool, cx: &mut Context<Self>) {
+        let root = if busy || self.agent_busy(cx) {
+            self.project_root.clone()
+        } else {
+            None
+        };
+        self.editor
+            .update(cx, |editor, cx| editor.set_agent_lock(root, cx));
+    }
+
+    fn files_changed(
+        &mut self,
+        root: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor
+            .update(cx, |editor, cx| editor.reload_clean_files(root, window, cx));
+        self.project_panel
+            .update(cx, |panel, cx| panel.refresh_after_merge(root, cx));
+        self.commit_panel.update(cx, |panel, cx| panel.refresh(cx));
     }
 
     fn show_commit_panel(&mut self, _: &ShowCommitPanel, _: &mut Window, cx: &mut Context<Self>) {
@@ -398,7 +461,16 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShowCodex, window, cx| {
                 this.codex_visible = !this.codex_visible;
                 if this.codex_visible {
+                    this.claude_visible = false;
                     this.codex.update(cx, |panel, cx| panel.opened(window, cx));
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ShowClaude, window, cx| {
+                this.claude_visible = !this.claude_visible;
+                if this.claude_visible {
+                    this.codex_visible = false;
+                    this.claude.update(cx, |panel, cx| panel.opened(window, cx));
                 }
                 cx.notify();
             }))
@@ -431,7 +503,8 @@ impl Render for Workspace {
                                                     .flex_none()
                                                     .size_range(px(160.)..px(600.))
                                                     .visible(
-                                                        !(self.codex_visible
+                                                        !((self.codex_visible
+                                                            || self.claude_visible)
                                                             && window.viewport_size().width
                                                                 < px(900.)),
                                                     )
@@ -572,6 +645,14 @@ impl Render for Workspace {
                             .size_range(px(260.)..window.viewport_size().width * 0.65)
                             .visible(self.codex_visible)
                             .child(self.codex.clone()),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size(px(380.))
+                            .flex_none()
+                            .size_range(px(260.)..window.viewport_size().width * 0.65)
+                            .visible(self.claude_visible)
+                            .child(self.claude.clone()),
                     ),
             ),
         ).child(self.branch_bar.clone())

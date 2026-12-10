@@ -1,4 +1,4 @@
-mod attachment;
+pub(crate) mod attachment;
 mod client;
 mod state;
 #[cfg(test)]

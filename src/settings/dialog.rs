@@ -18,13 +18,22 @@ use gpui_kit::{
 };
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Service,
+    Codex,
+    Claude,
+}
+
 struct SettingsDialog {
     config: Config,
     expanded: bool,
     selected: Service,
-    codex_selected: bool,
+    page: Page,
     codex_executable: Entity<InputState>,
     codex_model: Entity<InputState>,
+    claude_executable: Entity<InputState>,
+    claude_model: Entity<InputState>,
     commands: Vec<Entity<InputState>>,
     node: Entity<InputState>,
     typescript_sdk: Entity<InputState>,
@@ -33,14 +42,18 @@ struct SettingsDialog {
 }
 
 pub(crate) fn open(project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
-    open_page(false, project, window, cx);
+    open_page(Page::Service, project, window, cx);
 }
 
 pub(crate) fn open_codex(project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
-    open_page(true, project, window, cx);
+    open_page(Page::Codex, project, window, cx);
 }
 
-fn open_page(codex_selected: bool, project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_claude(project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
+    open_page(Page::Claude, project, window, cx);
+}
+
+fn open_page(page: Page, project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
         let settings = cx.try_global::<Settings>();
         let config = settings.map(|s| s.config.clone()).unwrap_or_default();
@@ -63,6 +76,13 @@ fn open_page(codex_selected: bool, project: Option<PathBuf>, window: &mut Window
                 .default_value(config.codex.model.clone())
                 .placeholder("Default configured Codex model")
         });
+        let claude_executable = cx
+            .new(|cx| InputState::new(window, cx).default_value(config.claude.executable.clone()));
+        let claude_model = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(config.claude.model.clone())
+                .placeholder("Default configured Claude model")
+        });
         let typescript_sdk = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(config.typescript_sdk.clone())
@@ -82,9 +102,11 @@ fn open_page(codex_selected: bool, project: Option<PathBuf>, window: &mut Window
         SettingsDialog {
             typescript_sdk,
             candidates: vec![],
-            codex_selected,
+            page,
             codex_executable,
             codex_model,
+            claude_executable,
+            claude_model,
             config,
             expanded: true,
             selected: Service::TypeScript,
@@ -132,6 +154,7 @@ impl SettingsDialog {
                             let default = match kind {
                                 PathKind::Node => "node",
                                 PathKind::Codex => "codex",
+                                PathKind::Claude => "claude",
                                 _ => "",
                             };
                             menu = menu.item(
@@ -229,10 +252,22 @@ impl Render for SettingsDialog {
                         .label("Language Services")
                         .on_click(cx.listener(|this, _, _, cx| { this.expanded = !this.expanded; cx.notify(); }))
                 ).when(self.expanded, |view| view.children(Service::ALL.into_iter().enumerate().map(|(ix, service)| {
-                    Button::new(("service-setting", ix)).ghost().small().label(service.name()).selected(!self.codex_selected && selected == service)
-                        .on_click(cx.listener(move |this, _, _, cx| { this.selected = service; this.codex_selected=false; cx.notify(); }))
-                }))).child(Button::new("codex-setting").ghost().small().label("Codex").selected(self.codex_selected).on_click(cx.listener(|this,_,_,cx|{this.codex_selected=true;cx.notify();}))))
-                .child(if self.codex_selected {
+                    Button::new(("service-setting", ix)).ghost().small().label(service.name()).selected(self.page == Page::Service && selected == service)
+                        .on_click(cx.listener(move |this, _, _, cx| { this.selected = service; this.page=Page::Service; cx.notify(); }))
+                }))).child(Button::new("codex-setting").ghost().small().label("Codex").selected(self.page == Page::Codex).on_click(cx.listener(|this,_,_,cx|{this.page=Page::Codex;cx.notify();})))
+                    .child(Button::new("claude-setting").ghost().small().label("Claude").selected(self.page == Page::Claude).on_click(cx.listener(|this,_,_,cx|{this.page=Page::Claude;cx.notify();}))))
+                .child(if self.page == Page::Claude {
+                    v_flex().id("claude-settings-content").test_support().flex_1().min_w_0().h_full().overflow_y_scroll().gap_3()
+                        .child(Label::new("Claude").id("service-settings-title").text_lg())
+                        .child(Label::new("Use a locally installed Claude Code CLI over its stream-json protocol. Open View → Claude to connect and start a conversation.").text_sm())
+                        .child(Label::new("Claude executable").text_sm())
+                        .child(self.path_input("claude-path", PathKind::Claude, &self.claude_executable, cx))
+                        .child(Label::new("Use claude from PATH or an absolute executable path, without arguments. Credentials remain managed by Claude Code; run `claude auth login` in the Terminal if you are not signed in.").text_sm().text_color(cx.theme().muted_foreground))
+                        .child(Label::new("Default model (optional)").text_sm())
+                        .child(Input::new(&self.claude_model).aria_label("Claude default model"))
+                        .child(Switch::new("claude-read-only").label("Read-only workspace (plan mode)").checked(self.config.claude.read_only).on_click(cx.listener(|this,checked,_,cx|{this.config.claude.read_only = *checked;cx.notify();})))
+                        .child(Label::new("By default Claude can edit files in the project; commands and other tools ask for approval. In plan mode Claude only reads and proposes a plan, and asks before it starts editing. During a task, project editors are read-only. Reconnect after changing the executable or default model; permission settings apply to the next task.").text_sm().text_color(cx.theme().muted_foreground))
+                } else if self.page == Page::Codex {
                     v_flex().id("codex-settings-content").test_support().flex_1().min_w_0().h_full().overflow_y_scroll().gap_3()
                         .child(Label::new("Codex").id("service-settings-title").text_lg())
                         .child(Label::new("Use a locally installed Codex CLI through App Server. Open View → Codex to connect, sign in, and start a conversation.").text_sm())
@@ -269,6 +304,8 @@ impl Render for SettingsDialog {
                 config.typescript_sdk = this.typescript_sdk.read(cx).value().trim().to_owned();
                 config.codex.executable=this.codex_executable.read(cx).value().trim().to_owned();
                 config.codex.model=this.codex_model.read(cx).value().trim().to_owned();
+                config.claude.executable=this.claude_executable.read(cx).value().trim().to_owned();
+                config.claude.model=this.claude_model.read(cx).value().trim().to_owned();
                 for (index, service) in Service::ALL.iter().enumerate() { config.tool_mut(*service).command = this.commands[index].read(cx).value().trim().to_owned(); }
                 if cx.try_global::<Settings>().is_none() { this.error = Some("No settings directory is available.".into()); cx.notify(); return; }
                 let result = cx.update_global::<Settings, _>(|settings, _| settings.save(config));

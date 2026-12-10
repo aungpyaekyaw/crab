@@ -18,6 +18,7 @@ actions!(
         ShowCommitPanel,
         ShowSettings,
         ShowCodex,
+        ShowClaude,
         FormatDocument,
         FindInFile,
         ReplaceInFile,
@@ -61,6 +62,15 @@ pub(crate) fn init(cx: &mut App) {
                 "ctrl-shift-i"
             },
             ShowCodex,
+            None,
+        ),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-j"
+            } else {
+                "ctrl-shift-j"
+            },
+            ShowClaude,
             None,
         ),
         KeyBinding::new(
@@ -147,6 +157,7 @@ pub(crate) fn init(cx: &mut App) {
             MenuItem::action("Editor Log", ShowEditorLog),
             MenuItem::action("Commit", ShowCommitPanel),
             MenuItem::action("Codex", ShowCodex),
+            MenuItem::action("Claude", ShowClaude),
         ]),
     ]);
 }
@@ -198,6 +209,7 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
                         .menu("Editor Log", Box::new(ShowEditorLog))
                         .menu("Commit", Box::new(ShowCommitPanel))
                         .menu("Codex", Box::new(ShowCodex))
+                        .menu("Claude", Box::new(ShowClaude))
                 }),
         )
 }

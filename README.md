@@ -324,6 +324,31 @@ Codex manages credentials; Tiny Editor does not copy or store authentication tok
 
 Protocol reference: [Codex App Server](https://developers.openai.com/codex/app-server).
 
+### Claude
+
+Open a project, then **View → Claude** (Cmd+Shift+J on macOS, Ctrl+Shift+J elsewhere).
+The panel starts the locally installed [Claude Code](https://code.claude.com/docs) CLI in the
+project directory and talks to it over stdio with its stream-json protocol, the same one the
+Claude Agent SDKs use. Showing Claude hides the Codex panel and vice versa; only one agent can
+work at a time. **Settings → Claude** configures the executable, default model, and read-only
+mode. If a GUI launch cannot find `claude`, enter its absolute path (`command -v claude`).
+Claude Code manages credentials; if you are not signed in, run `claude auth login` in the
+Terminal tab. Tiny Editor does not copy or store authentication tokens.
+
+Send a task to stream replies; tool calls (commands, reads, edits, searches, subagents) appear
+as compact rows that expand to show their input and output. By default Claude may edit files
+in the project (`acceptEdits`); commands and other tools ask for approval with **Allow once**
+and **Deny**. **Read-only (plan mode)** lets Claude read and propose a plan, then ask before it
+starts editing; it applies to the next task. Claude's multiple-choice questions appear as a
+form. **Attach file** and **Attach selection / file** work as in the Codex panel. The model menu
+lists the models the CLI reports. **New chat** starts a fresh CLI session; **Stop** interrupts
+the current task; **Disconnect** stops the CLI and any commands it started.
+
+As with Codex, open buffers save before sending, project editors are read-only while a task
+runs, and clean tabs, the project tree, and the Commit panel refresh afterward. Review edits in
+the Commit panel. Previous Claude sessions are not listed in the panel yet; resume them with
+`claude --resume` in the Terminal tab. Tested with Claude Code **2.1.76**.
+
 Edits autosave when the editor loses focus, including tab switches and leaving
 the app window. **File → Save** (Cmd+S on macOS, Ctrl+S elsewhere) also saves the
 active file. A dot beside the tab name marks unsaved changes. Closing a tab or
@@ -358,6 +383,8 @@ operations; for other external changes, reopen the project directory.
   diagnostics, UTF-16 conversion, and Prettier formatting.
 - `src/codex/`: local App Server transport, streamed conversation state, approvals,
   and the native Codex sidebar.
+- `src/claude/`: Claude Code CLI stream-json transport, conversation state, tool
+  approvals and questions, and the native Claude sidebar.
 - `src/project/panel.rs`: project-panel state, directory picker, background loading, and rendering.
 - `src/project/tree.rs`: lazy folder expansion, tree navigation, and nested file selection.
 - `src/project/directory.rs`: filesystem reads and entry sorting, independent of the UI.
@@ -412,4 +439,13 @@ signed-in CLI and sends one minimal read-only prompt from a temporary directory:
 
 ```sh
 cargo test -p tiny-editor codex::tests::real_app_server_turn -- --ignored
+```
+
+Claude tests cover the CLI arguments, JSONL framing, process exit, streamed replies and tool
+rows, approval denial, interruption, permission-mode changes, questions, settings, and sidebar
+layout, using a deterministic Python 3 stand-in for the CLI. An optional live smoke test needs
+an installed, signed-in Claude Code CLI and sends one minimal prompt from a temporary directory:
+
+```sh
+cargo test -p tiny-editor claude::tests::real_cli_turn -- --ignored
 ```

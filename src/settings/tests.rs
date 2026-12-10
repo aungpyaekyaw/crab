@@ -82,6 +82,13 @@ fn settings_navigation_cancel_and_save(cx: &mut gpui_kit::TestAppContext) {
         window.render_frame(cx);
         assert_eq!(window.find("service-settings-title").value(), Some("Codex"));
         window.click("codex-read-only", cx);
+        window.click("claude-setting", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("service-settings-title").value(),
+            Some("Claude")
+        );
+        window.click("claude-read-only", cx);
         window.click("save-settings", cx);
     })
     .unwrap();
@@ -90,6 +97,8 @@ fn settings_navigation_cancel_and_save(cx: &mut gpui_kit::TestAppContext) {
     let saved = Settings::load(path);
     assert!(!saved.config.tailwind.enabled);
     assert!(saved.config.codex.read_only);
+    assert!(saved.config.claude.read_only);
+    assert_eq!(saved.config.claude.executable, "claude");
 }
 
 #[gpui_kit::test]
