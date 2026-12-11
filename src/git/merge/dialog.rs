@@ -5,7 +5,7 @@ use gpui_kit::{
         ActiveTheme, Disableable, IconName, Sizable, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
-        input::{Editor, EditorState, InputEvent, Position},
+        input::{Editor, EditorState, GutterColumn, InputEvent, InputHitArea, Position},
         label::Label,
         v_flex,
     },
@@ -20,6 +20,7 @@ struct Resolver {
     result: Entity<EditorState>,
     theirs: Entity<EditorState>,
     block: usize,
+    locations: Vec<[usize; 3]>,
     delete: bool,
     _subscription: Subscription,
     highlights: super::highlight::Highlights,
@@ -178,6 +179,7 @@ impl MergeDialog {
                             result,
                             theirs,
                             block: 0,
+                            locations: Vec::new(),
                             delete: false,
                             _subscription: subscription,
                             highlights,
@@ -192,14 +194,21 @@ impl MergeDialog {
         .detach();
     }
 
-    fn update_highlights(&self, cx: &mut App) {
-        if let Some(resolver) = &self.resolver {
+    fn update_highlights(&mut self, cx: &mut App) {
+        if let Some(resolver) = &mut self.resolver {
             let ours = resolver.ours.read(cx).value();
             let result = resolver.result.read(cx).value();
             let theirs = resolver.theirs.read(cx).value();
-            resolver
-                .highlights
-                .update(&ours, &result, &theirs, resolver.conflict.marker_size, cx);
+            resolver.locations = resolver.highlights.update(
+                &ours,
+                &result,
+                &theirs,
+                resolver.conflict.marker_size,
+                cx,
+            );
+            resolver.block = resolver
+                .block
+                .min(resolver.locations.len().saturating_sub(1));
         }
     }
 
@@ -245,24 +254,88 @@ impl MergeDialog {
         let Some(resolver) = &mut self.resolver else {
             return;
         };
-        let value = resolver.result.read(cx).value();
-        let blocks = super::blocks(&value, resolver.conflict.marker_size);
-        if blocks.is_empty() {
+        if resolver.locations.is_empty() {
             return;
         }
-        resolver.block = if next {
-            (resolver.block + 1) % blocks.len()
+        let block = if next {
+            (resolver.block + 1) % resolver.locations.len()
         } else {
-            resolver.block.checked_sub(1).unwrap_or(blocks.len() - 1)
+            resolver
+                .block
+                .checked_sub(1)
+                .unwrap_or(resolver.locations.len() - 1)
         };
-        let line = value[..blocks[resolver.block].range.start]
-            .bytes()
-            .filter(|b| *b == b'\n')
-            .count();
-        resolver.result.update(cx, |input, cx| {
-            input.set_cursor_position(Position::new(line as u32, 0), window, cx)
-        });
+        self.jump_to_conflict(block, 1, window, cx);
+    }
+
+    fn jump_to_conflict(
+        &mut self,
+        block: usize,
+        pane: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(resolver) = &mut self.resolver else {
+            return;
+        };
+        let Some(&rows) = resolver.locations.get(block) else {
+            return;
+        };
+        resolver.block = block;
+        for (index, input) in [&resolver.ours, &resolver.result, &resolver.theirs]
+            .into_iter()
+            .enumerate()
+        {
+            input.update(cx, |input, cx| {
+                input.set_cursor_position(Position::new(rows[index] as u32, 0), window, cx);
+            });
+        }
+        [&resolver.ours, &resolver.result, &resolver.theirs][pane]
+            .update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
+    }
+
+    fn conflict_marker_click(
+        &mut self,
+        pane: usize,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || event.button != MouseButton::Left {
+            return;
+        }
+        let Some(resolver) = &self.resolver else {
+            return;
+        };
+        let input = [&resolver.ours, &resolver.result, &resolver.theirs][pane];
+        let Some(hit) = input.read(cx).hit_test(event.position) else {
+            return;
+        };
+        if hit.spacer
+            || !matches!(
+                hit.area,
+                InputHitArea::Gutter {
+                    column: Some(GutterColumn::Icons),
+                    ..
+                }
+            )
+        {
+            return;
+        }
+        let Some(block) = resolver
+            .locations
+            .iter()
+            .position(|rows| Some(rows[pane]) == hit.row)
+        else {
+            return;
+        };
+        self.jump_to_conflict(block, pane, window, cx);
+        cx.stop_propagation();
+        window.prevent_default();
     }
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -387,12 +460,20 @@ impl MergeDialog {
                                     ),
                             )
                             .child(
-                                div().flex_1().min_h_0().child(
-                                    Editor::new(&resolver.ours)
-                                        .aria_label("Current branch version")
-                                        .readonly(true)
-                                        .size_full(),
-                                ),
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .capture_any_mouse_down(cx.listener(
+                                        |this, event, window, cx| {
+                                            this.conflict_marker_click(0, event, window, cx)
+                                        },
+                                    ))
+                                    .child(
+                                        Editor::new(&resolver.ours)
+                                            .aria_label("Current branch version")
+                                            .readonly(true)
+                                            .size_full(),
+                                    ),
                             ),
                     )
                     .child(
@@ -415,16 +496,26 @@ impl MergeDialog {
                                     .truncate(),
                             )
                             .child(
-                                div().flex_1().min_h_0().child(
-                                    Editor::new(&resolver.result)
-                                        .aria_label(if self.operation == Operation::CherryPick {
-                                            "Cherry-pick result"
-                                        } else {
-                                            "Merge result"
-                                        })
-                                        .readonly(self.busy || resolver.delete)
-                                        .size_full(),
-                                ),
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .capture_any_mouse_down(cx.listener(
+                                        |this, event, window, cx| {
+                                            this.conflict_marker_click(1, event, window, cx)
+                                        },
+                                    ))
+                                    .child(
+                                        Editor::new(&resolver.result)
+                                            .aria_label(
+                                                if self.operation == Operation::CherryPick {
+                                                    "Cherry-pick result"
+                                                } else {
+                                                    "Merge result"
+                                                },
+                                            )
+                                            .readonly(self.busy || resolver.delete)
+                                            .size_full(),
+                                    ),
                             ),
                     )
                     .child(
@@ -467,16 +558,26 @@ impl MergeDialog {
                                     ),
                             )
                             .child(
-                                div().flex_1().min_h_0().child(
-                                    Editor::new(&resolver.theirs)
-                                        .aria_label(if self.operation == Operation::CherryPick {
-                                            "Picked commit version"
-                                        } else {
-                                            "Incoming branch version"
-                                        })
-                                        .readonly(true)
-                                        .size_full(),
-                                ),
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .capture_any_mouse_down(cx.listener(
+                                        |this, event, window, cx| {
+                                            this.conflict_marker_click(2, event, window, cx)
+                                        },
+                                    ))
+                                    .child(
+                                        Editor::new(&resolver.theirs)
+                                            .aria_label(
+                                                if self.operation == Operation::CherryPick {
+                                                    "Picked commit version"
+                                                } else {
+                                                    "Incoming branch version"
+                                                },
+                                            )
+                                            .readonly(true)
+                                            .size_full(),
+                                    ),
                             ),
                     ),
             )
@@ -641,3 +742,6 @@ impl Render for MergeDialog {
             })
     }
 }
+
+#[cfg(test)]
+mod tests;

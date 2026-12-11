@@ -7,6 +7,12 @@ Consult the source and Git history when these notes differ from the implementati
 
 ## Recent progress
 
+- Merge and cherry-pick resolvers show amber conflict markers beside line numbers
+  in Current, Result, and Incoming. Clicking a marker selects that conflict for
+  Use Block and moves all three panes to their corresponding lines, keeping focus
+  in the clicked pane. Previous/Next also navigate all three panes. Markers update
+  as result text changes and disappear when their conflict is resolved.
+
 - Refresh, Close, Settings, Hide, Stop, and Send controls use icon buttons with
   hover labels and accessibility names. The application menu has About Tiny
   Editor directly below Settings, showing the app name and Cargo package version.

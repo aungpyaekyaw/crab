@@ -25,6 +25,9 @@ libc = "0.2"
 similar = "2.7.0"
 gpui-terminal = { path = "vendor/gpui-terminal" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+
 [dev-dependencies]
 gpui-kit = { version = "0.13.0", features = ["test-support"] }
 

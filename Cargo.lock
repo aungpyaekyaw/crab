@@ -1401,6 +1401,7 @@ dependencies = [
  "gpui-terminal",
  "libc",
  "lsp-types",
+ "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
  "similar",
