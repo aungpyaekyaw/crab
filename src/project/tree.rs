@@ -1,4 +1,9 @@
-use std::path::{Path, PathBuf};
+mod menu;
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use gpui_kit::{
     component::{
@@ -27,7 +32,7 @@ struct Node {
 }
 
 pub(super) struct ProjectTree {
-    directory: PathBuf,
+    pub(super) directory: PathBuf,
     colors: TreeColors,
     _colors_task: Task<()>,
     state: Entity<TreeState>,
@@ -35,6 +40,7 @@ pub(super) struct ProjectTree {
     nodes: Vec<Node>,
     _subscription: Subscription,
     horizontal_scroll: ScrollHandle,
+    pending_expansion: HashSet<PathBuf>,
 }
 
 impl EventEmitter<FileSelected> for ProjectTree {}
@@ -83,10 +89,38 @@ impl ProjectTree {
             nodes: Vec::new(),
             _subscription: subscription,
             horizontal_scroll: ScrollHandle::new(),
+            pending_expansion: HashSet::new(),
         };
         this.roots = this.add_entries(directory, entries);
         this.refresh(cx);
         this
+    }
+
+    pub(super) fn expanded_paths(&self) -> HashSet<PathBuf> {
+        self.nodes
+            .iter()
+            .filter(|node| node.item.is_expanded())
+            .map(|node| node.path.clone())
+            .collect()
+    }
+
+    pub(super) fn restore_expanded(&mut self, paths: HashSet<PathBuf>, cx: &mut Context<Self>) {
+        self.pending_expansion = paths;
+        self.expand_pending(cx);
+    }
+
+    fn expand_pending(&mut self, cx: &mut Context<Self>) {
+        let indices: Vec<_> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.item.is_folder() && self.pending_expansion.remove(&node.path))
+            .map(|(index, _)| index)
+            .collect();
+        for index in indices {
+            self.nodes[index].item = self.nodes[index].item.clone().expanded(true);
+            self.load_children(index, cx);
+        }
     }
 
     fn add_entries(&mut self, directory: &Path, entries: &[ProjectEntry]) -> Vec<usize> {
@@ -180,6 +214,7 @@ impl ProjectTree {
                         ))
                     }
                 }
+                this.expand_pending(cx);
                 this.refresh(cx);
             });
         })
@@ -215,6 +250,7 @@ impl ProjectTree {
 impl Render for ProjectTree {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
+        let menu_view = view.clone();
         let decorations: Vec<_> = self
             .nodes
             .iter()
@@ -251,12 +287,8 @@ impl Render for ProjectTree {
             .track_scroll(&self.horizontal_scroll)
             .capture_key_down(cx.listener(Self::confirm))
             .child(
-                div()
-                    .h_full()
-                    .min_w_full()
-                    .w(width)
-                    .flex_shrink_0()
-                    .child(tree(&self.state, move |index, entry, _, _, _| {
+                div().h_full().min_w_full().w(width).flex_shrink_0().child(
+                    tree(&self.state, move |index, entry, _, _, _| {
                         let id = entry.item().id.clone();
                         let (icon_color, label_color) = id
                             .parse::<usize>()
@@ -330,7 +362,25 @@ impl Render for ProjectTree {
                                     this.open_file(&id, cx);
                                 });
                             })
-                    })),
+                    })
+                    .context_menu(move |_, entry, menu, _, cx| {
+                        let Some(tree) = menu_view.upgrade() else {
+                            return menu;
+                        };
+                        tree.update(cx, |this, cx| {
+                            let Some(node) = entry
+                                .item()
+                                .id
+                                .parse::<usize>()
+                                .ok()
+                                .and_then(|index| this.nodes.get(index))
+                            else {
+                                return menu;
+                            };
+                            this.context_menu(node.path.clone(), node.item.is_folder(), menu, cx)
+                        })
+                    }),
+                ),
             )
             .child(
                 div().absolute().inset_0().child(

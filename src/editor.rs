@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 
 mod appearance;
+mod changes;
 mod diagnostics;
 mod document;
 pub(crate) mod file;
@@ -317,7 +318,11 @@ impl EditorArea {
     ) {
         for document in self.tabs.iter().filter_map(OpenTab::document) {
             document.update(cx, |document, cx| {
-                if document.dirty || !document.file.path.starts_with(root) {
+                if !document.file.path.starts_with(root) {
+                    return;
+                }
+                document.refresh_change_base(cx);
+                if document.dirty {
                     return;
                 }
                 match TextFile::open(&document.file.path) {
@@ -330,6 +335,7 @@ impl EditorArea {
                         }
                         document.file = file;
                         document.error = None;
+                        document.update_change_markers(cx);
                     }
                     Err(error) => {
                         let message = format!("Could not reload changed file: {error}");
@@ -349,7 +355,7 @@ impl EditorArea {
             .map(OpenTab::id);
         self.tabs.retain(|tab| {
             tab.document()
-                .is_none_or(|document| document.read(cx).file.path != path)
+                .is_none_or(|document| !document.read(cx).file.path.starts_with(path))
         });
         self.reconcile_panes(active);
         cx.notify();

@@ -1,13 +1,17 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{
-    component::{ActiveTheme, label::Label, v_flex},
+    component::{
+        ActiveTheme, WindowExt, label::Label, menu::ContextMenuExt, notification::Notification,
+        v_flex,
+    },
     prelude::FluentBuilder,
     *,
 };
 
 use super::directory::{ProjectEntry, read_directory};
 use super::tree::ProjectTree;
+use super::{ProjectOperation, ProjectOperationFinished, ProjectOperationRequested};
 
 pub(crate) struct FileSelected(pub PathBuf);
 pub(crate) struct DirectoryOpened(pub PathBuf);
@@ -19,23 +23,97 @@ pub(crate) struct ProjectPanel {
     error: Option<String>,
     loading: bool,
     tree: Option<Entity<ProjectTree>>,
-    _tree_subscription: Option<Subscription>,
+    _tree_subscriptions: Vec<Subscription>,
+    busy: bool,
 }
 
 impl EventEmitter<FileSelected> for ProjectPanel {}
 impl EventEmitter<DirectoryOpened> for ProjectPanel {}
+impl EventEmitter<ProjectOperationRequested> for ProjectPanel {}
+impl EventEmitter<ProjectOperationFinished> for ProjectPanel {}
 
 impl ProjectPanel {
+    pub(crate) fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub(crate) fn run(
+        &mut self,
+        request: ProjectOperationRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || self.loading || self.directory.as_ref() != Some(&request.root) {
+            return;
+        }
+        self.busy = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let work = request.clone();
+            let (result, entries) = cx
+                .background_executor()
+                .spawn(async move { (work.run(), read_directory(&work.root)) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                let deleted = match &request.operation {
+                    ProjectOperation::Delete(path) if result.is_ok() => path
+                        .parent()
+                        .and_then(|parent| parent.canonicalize().ok())
+                        .zip(path.file_name())
+                        .map(|(parent, name)| parent.join(name)),
+                    _ => None,
+                };
+                let created = match result {
+                    Ok(created) => created,
+                    Err(error) => {
+                        window.push_notification(Notification::error(error.to_string()), cx);
+                        None
+                    }
+                };
+                match entries {
+                    Ok(entries) => {
+                        this.set_entries(request.root.clone(), entries, cx);
+                        this.error = None;
+                    }
+                    Err(error) => this.error = Some(format!("Could not refresh project: {error}")),
+                }
+                cx.emit(ProjectOperationFinished {
+                    root: request.root.canonicalize().unwrap_or(request.root),
+                    deleted,
+                    created,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn set_entries(
         &mut self,
         directory: PathBuf,
         entries: Vec<ProjectEntry>,
         cx: &mut Context<Self>,
     ) {
-        let tree = cx.new(|cx| ProjectTree::new(&directory, &entries, cx));
-        self._tree_subscription = Some(cx.subscribe(&tree, |_, _, event: &FileSelected, cx| {
-            cx.emit(FileSelected(event.0.clone()))
-        }));
+        let expanded = self
+            .tree
+            .as_ref()
+            .filter(|_| self.directory.as_ref() == Some(&directory))
+            .map(|tree| tree.read(cx).expanded_paths())
+            .unwrap_or_default();
+        let tree = cx.new(|cx| {
+            let mut tree = ProjectTree::new(&directory, &entries, cx);
+            tree.restore_expanded(expanded, cx);
+            tree
+        });
+        self._tree_subscriptions = vec![
+            cx.subscribe(&tree, |_, _, event: &FileSelected, cx| {
+                cx.emit(FileSelected(event.0.clone()))
+            }),
+            cx.subscribe(&tree, |_, _, event: &ProjectOperationRequested, cx| {
+                cx.emit(event.clone())
+            }),
+        ];
         self.tree = Some(tree);
         self.directory = Some(directory);
         self.entries = entries;
@@ -75,7 +153,7 @@ impl ProjectPanel {
     }
 
     pub(crate) fn open_directory(&mut self, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.loading || self.busy {
             return;
         }
         let picker = cx.prompt_for_paths(PathPromptOptions {
@@ -97,7 +175,7 @@ impl ProjectPanel {
     }
 
     pub(crate) fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.loading {
+        if !self.loading && !self.busy {
             self.load_directory(async move { Ok(Some(path)) }, cx);
         }
     }
@@ -160,6 +238,9 @@ impl Render for ProjectPanel {
             .when_some(self.directory.as_ref(), |header, path| {
                 header.child(Label::new(path.display().to_string()).truncate())
             })
+            .when(self.busy, |header| {
+                header.child(Label::new("Updating project files…"))
+            })
             .when(self.loading, |header| {
                 header.child(Label::new("Opening directory…"))
             })
@@ -183,7 +264,24 @@ impl Render for ProjectPanel {
             .text_color(cx.theme().sidebar_foreground)
             .border_r_1()
             .border_color(cx.theme().sidebar_border)
-            .child(header.p_3())
+            .child(
+                div()
+                    .id("project-header")
+                    .test_support()
+                    .child(header.p_3())
+                    .context_menu({
+                        let tree = self.tree.clone();
+                        move |menu, _, cx| {
+                            if let Some(tree) = &tree {
+                                tree.update(cx, |tree, cx| {
+                                    tree.context_menu(tree.directory.clone(), true, menu, cx)
+                                })
+                            } else {
+                                menu
+                            }
+                        }
+                    }),
+            )
             .when_some(self.tree.as_ref(), |panel, tree| {
                 panel.child(div().flex_1().min_h_0().child(tree.clone()))
             })

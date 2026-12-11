@@ -15,7 +15,7 @@ use crate::{
     editor::EditorArea,
     editor_log::{EditorLog, LogPanel},
     git::{
-        GitLog, MergeRequest, RepositoryChanged,
+        GitAction, GitLog, RepositoryChanged,
         branch::BranchBar,
         changes::{
             CommitPanel, DiffRequested, EditFileRequested, OperationFinished, OperationRequested,
@@ -26,7 +26,10 @@ use crate::{
         SearchProject, ShowClaude, ShowCodex, ShowCommitPanel, ShowEditorLog, ShowGitLog,
         ShowSettings,
     },
-    project::{DirectoryOpened, FileSelected, ProjectPanel},
+    project::{
+        DirectoryOpened, FileSelected, ProjectOperationFinished, ProjectOperationRequested,
+        ProjectPanel,
+    },
     recent_projects::RecentProjects,
     search::{DoubleShift, OpenResult, ProjectSearch},
     terminal::TerminalDock,
@@ -80,7 +83,7 @@ impl Workspace {
             cx.subscribe_in(&codex,window,|this,panel,event: &PanelEvent,window,cx|{
                 match event {
                     PanelEvent::Send => {
-                        if this.git_log.read(cx).merge_busy(cx) || this.commit_panel.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for the Git operation to finish.",cx)); }
+                        if this.git_log.read(cx).merge_busy(cx) || this.commit_panel.read(cx).busy() || this.project_panel.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for the Git or file operation to finish.",cx)); }
                         else if this.claude.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for Claude to finish before asking Codex to work.",cx)); }
                         else if this.editor.update(cx,|editor,cx|editor.save_all(cx)) { panel.update(cx,|panel,cx|panel.send(window,cx)); }
                         else { panel.update(cx,|panel,cx|panel.fail("Save failed. Resolve unsaved files before asking Codex to work.",cx)); }
@@ -96,7 +99,7 @@ impl Workspace {
             cx.subscribe_in(&claude,window,|this,panel,event: &PanelEvent,window,cx|{
                 match event {
                     PanelEvent::Send => {
-                        if this.git_log.read(cx).merge_busy(cx) || this.commit_panel.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for the Git operation to finish.",cx)); }
+                        if this.git_log.read(cx).merge_busy(cx) || this.commit_panel.read(cx).busy() || this.project_panel.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for the Git or file operation to finish.",cx)); }
                         else if this.codex.read(cx).busy() { panel.update(cx,|panel,cx|panel.fail("Wait for Codex to finish before asking Claude to work.",cx)); }
                         else if this.editor.update(cx,|editor,cx|editor.save_all(cx)) { panel.update(cx,|panel,cx|panel.send(window,cx)); }
                         else { panel.update(cx,|panel,cx|panel.fail("Save failed. Resolve unsaved files before asking Claude to work.",cx)); }
@@ -124,8 +127,8 @@ impl Workspace {
                 this.branch_bar.update(cx, |bar, cx| bar.set_file_path(path, cx));
             }),
             cx.subscribe_in(&commit_panel, window, |this, panel, request: &OperationRequested, window, cx| {
-                if this.agent_busy(cx) || this.git_log.read(cx).merge_busy(cx) || panel.read(cx).busy() {
-                    panel.update(cx, |panel, cx| panel.fail("Wait for the current agent or Git operation to finish.", cx));
+                if this.agent_busy(cx) || this.git_log.read(cx).merge_busy(cx) || panel.read(cx).busy() || this.project_panel.read(cx).busy() {
+                    panel.update(cx, |panel, cx| panel.fail("Wait for the current agent, Git, or file operation to finish.", cx));
                     return;
                 }
                 if !this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
@@ -152,19 +155,19 @@ impl Workspace {
             cx.subscribe_in(
                 &git_log,
                 window,
-                |this, log, request: &MergeRequest, window, cx| {
-                    if this.agent_busy(cx) || this.commit_panel.read(cx).busy() {
-                        log.update(cx,|log,cx|log.merge_error("Wait for agent and Git operations before merging branches.",cx));
+                |this, log, request: &GitAction, window, cx| {
+                    if this.agent_busy(cx) || this.commit_panel.read(cx).busy() || this.project_panel.read(cx).busy() {
+                        log.update(cx,|log,cx|log.merge_error("Wait for agent, Git, and file operations before merging or cherry-picking.",cx));
                         return;
                     }
                     if this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
                         log.update(cx, |log, cx| {
-                            log.begin_merge(Some(request.clone()), window, cx)
+                            log.begin_operation(request.clone(), window, cx)
                         });
                     } else {
                         log.update(cx, |log, cx| {
                             log.merge_error(
-                                "Save failed. Resolve the editor's save error before merging.",
+                                "Save failed. Resolve the editor's save error before changing Git.",
                                 cx,
                             )
                         });
@@ -184,6 +187,29 @@ impl Workspace {
                     this.editor.update(cx, |editor, cx| editor.refresh_diffs(cx));
                 },
             ),
+            cx.subscribe_in(&project_panel, window, |this, panel, request: &ProjectOperationRequested, window, cx| {
+                if this.agent_busy(cx) || this.git_log.read(cx).merge_busy(cx) || this.commit_panel.read(cx).busy() || panel.read(cx).busy() || panel.read(cx).loading() {
+                    window.push_notification(Notification::error("Wait for the current agent or file operation to finish."), cx);
+                    return;
+                }
+                if this.project_root.as_ref() != Some(&request.root) { return; }
+                if !this.editor.update(cx, |editor, cx| editor.save_all(cx)) {
+                    window.push_notification(Notification::error("Save failed. Resolve unsaved files before changing project files."), cx);
+                    return;
+                }
+                this.editor.update(cx, |editor, cx| editor.set_agent_lock(Some(request.root.canonicalize().unwrap_or_else(|_| request.root.clone())), cx));
+                panel.update(cx, |panel, cx| panel.run(request.clone(), window, cx));
+            }),
+            cx.subscribe_in(&project_panel, window, |this, _, event: &ProjectOperationFinished, window, cx| {
+                this.editor.update(cx, |editor, cx| {
+                    if let Some(path) = &event.deleted { editor.forget_deleted_file(path, cx); }
+                    editor.set_agent_lock(None, cx);
+                    editor.reload_clean_files(&event.root, window, cx);
+                    editor.refresh_diffs(cx);
+                    if let Some(path) = &event.created { editor.open_file(path, window, cx); }
+                });
+                this.commit_panel.update(cx, |panel, cx| panel.refresh(cx));
+            }),
             cx.subscribe_in(&project_panel, window, |this, _, event: &DirectoryOpened, window, cx| {
                 if let Err(error) = cx.global_mut::<RecentProjects>().remember(event.0.clone()) {
                     window.push_notification(Notification::error(format!("Could not save recent projects: {error}")), cx);
@@ -234,7 +260,14 @@ impl Workspace {
         let weak_editor = editor.downgrade();
         let weak_log = git_log.downgrade();
         let weak_commit = commit_panel.downgrade();
+        let weak_project = project_panel.downgrade();
         window.on_window_should_close(cx, move |_, cx| {
+            if weak_project
+                .upgrade()
+                .is_some_and(|panel| panel.read(cx).busy())
+            {
+                return false;
+            }
             if weak_commit
                 .upgrade()
                 .is_some_and(|panel| panel.read(cx).busy())
@@ -317,6 +350,9 @@ impl Workspace {
     }
 
     fn open_project(&mut self, path: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if self.project_panel.read(cx).busy() {
+            return;
+        }
         if self.commit_panel.read(cx).busy() {
             self.commit_panel.update(cx, |panel, cx| {
                 panel.fail("Wait for the Git operation before changing projects.", cx)
@@ -352,7 +388,8 @@ impl Workspace {
     }
 
     fn quit(&mut self, _: &Quit, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.git_log.read(cx).merge_busy(cx)
+        if !self.project_panel.read(cx).busy()
+            && !self.git_log.read(cx).merge_busy(cx)
             && !self.commit_panel.read(cx).busy()
             && self.editor.update(cx, |editor, cx| editor.save_all(cx))
         {

@@ -1031,3 +1031,110 @@ fn welcome_reopens_saved_projects_and_reports_missing_folders(cx: &mut TestAppCo
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn project_operations_create_open_files_and_delete_folders_only_after_saving(
+    cx: &mut TestAppContext,
+) {
+    use crate::project::{ProjectOperation, ProjectOperationRequested};
+    use gpui_kit::test::TestEventExt;
+    use std::fs;
+
+    let directory = crate::test_support::TestDirectory::new();
+    fs::create_dir(directory.0.join("folder")).unwrap();
+    let original = directory.0.join("folder/original.txt");
+    fs::write(&original, "original").unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        menu::init(cx);
+    });
+    let mut workspace = None;
+    let handle = cx.open_window(size(px(1000.), px(700.)), |window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        view.update(cx, |workspace, cx| {
+            workspace.open_project(Some(directory.0.clone()), cx)
+        });
+        workspace = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let workspace = workspace.unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let point = window.find_by_label("folder").bounds().center();
+        window.pointer_down(point, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(point, gpui_kit::MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let request = |operation, cx: &mut TestAppContext| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.project_panel.update(cx, |_, cx| {
+                cx.emit(ProjectOperationRequested {
+                    root: directory.0.clone(),
+                    operation,
+                })
+            });
+        });
+        cx.run_until_parked();
+    };
+    request(
+        ProjectOperation::NewFile {
+            directory: directory.0.join("folder"),
+            name: "new.txt".into(),
+        },
+        cx,
+    );
+    let created = directory.0.join("folder/new.txt");
+    assert!(created.is_file());
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(
+            workspace.editor.read(cx).active_path(cx),
+            Some(created.canonicalize().unwrap())
+        );
+        assert!(!workspace.project_panel.read(cx).busy());
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.editor.update(cx, |editor, cx| {
+                editor.open_file(&original, window, cx);
+            })
+        });
+        window.render_frame(cx);
+        assert!(window.find_by_label("new.txt").visible());
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("unsaved", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    fs::write(&original, "external change").unwrap();
+    request(ProjectOperation::Delete(directory.0.join("folder")), cx);
+    assert_eq!(fs::read_to_string(&original).unwrap(), "external change");
+    assert!(created.exists());
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(
+            workspace.editor.read(cx).active_path(cx),
+            Some(original.canonicalize().unwrap())
+        );
+        assert!(!workspace.project_panel.read(cx).busy());
+    });
+    fs::write(&original, "original").unwrap();
+    request(ProjectOperation::Delete(directory.0.join("folder")), cx);
+    assert!(!directory.0.join("folder").exists());
+    workspace.read_with(cx, |workspace, cx| {
+        assert!(workspace.editor.read(cx).active_path(cx).is_none());
+        assert!(!workspace.project_panel.read(cx).busy());
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find_by_label("folder").is_none());
+    })
+    .unwrap();
+}

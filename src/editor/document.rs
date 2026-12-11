@@ -1,6 +1,9 @@
 use gpui_kit::{
     component::{
-        input::{Editor, EditorState, GutterStyle, InputEvent, OverviewRulerDecorationCollection},
+        input::{
+            Editor, EditorState, GutterDecorationCollection, GutterStyle, InputEvent,
+            OverviewRulerDecorationCollection,
+        },
         v_flex,
     },
     *,
@@ -19,6 +22,9 @@ pub(super) struct Document {
     pub(super) dirty: bool,
     pub(super) error: Option<String>,
     pub(super) diagnostic_markers: OverviewRulerDecorationCollection,
+    pub(super) change_markers: GutterDecorationCollection,
+    pub(super) change_base: Option<String>,
+    pub(super) _change_base_task: Option<Task<()>>,
     _subscription: Subscription,
     _settings: Subscription,
     services: Option<Arc<DocumentServices>>,
@@ -50,15 +56,20 @@ impl Document {
         let diagnostic_markers = input.update(cx, |input, cx| {
             input.create_overview_ruler_decorations_collection(Vec::new(), cx)
         });
+        let change_markers = input.update(cx, |input, cx| {
+            input.create_gutter_decorations_collection(Vec::new(), cx)
+        });
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 this.diagnostic_markers.clear(cx);
+                this.update_change_markers(cx);
                 this.dirty = this.input.read(cx).value().as_ref() != this.file.text;
                 if let Some(services) = &this.services {
                     services.update(&this.input.read(cx).value(), false);
                 }
                 cx.notify();
             }
+            InputEvent::Focus => this.refresh_change_base(cx),
             InputEvent::Blur => {
                 this.save(cx);
             }
@@ -73,6 +84,9 @@ impl Document {
             dirty: false,
             error: None,
             diagnostic_markers,
+            change_markers,
+            change_base: None,
+            _change_base_task: None,
             _subscription: subscription,
             _settings: settings,
             services: None,
@@ -80,6 +94,7 @@ impl Document {
             _format: None,
         };
         document.connect_services(window, cx);
+        document.refresh_change_base(cx);
         document
     }
 
@@ -208,6 +223,8 @@ impl Document {
                 }
                 self.dirty = false;
                 self.error = None;
+                self.update_change_markers(cx);
+                self.refresh_change_base(cx);
             }
             Err(error) => {
                 self.dirty = true;

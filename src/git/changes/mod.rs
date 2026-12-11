@@ -20,7 +20,7 @@ mod operations;
 mod view;
 use data::Change;
 pub(crate) use data::{DiffRequested, Group};
-pub(crate) use data::{Status, read_tree_status};
+pub(crate) use data::{Status, read_head_text, read_tree_status};
 pub(crate) use operations::{Operation, OperationFinished, OperationRequested};
 pub(crate) use view::{ChangeView, CloseDiff};
 

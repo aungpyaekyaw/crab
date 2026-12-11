@@ -7,6 +7,29 @@ Consult the source and Git history when these notes differ from the implementati
 
 ## Recent progress
 
+- Every Git Log commit has a Cherry-pick context menu. Merge commits offer parent
+  selection. Clean picks commit automatically; conflicts use the existing
+  three-pane resolver, Apply & Stage, and Complete Cherry-pick. Resolve
+  cherry-pick… reopens pending picks, including after restart. Operations require
+  a clean working tree, protect ignored local files, preserve the selected
+  commit's author/message, and retain empty picks as empty commits. Only one
+  commit is picked at a time; external rebase/revert/multi-commit sequences must
+  be completed with Git. Use `git cherry-pick --abort` to abandon a pending pick.
+
+- Normal editor tabs show green gutter bars for added lines and red boundary
+  marks for removed lines, including unsaved changes against Git HEAD. Markers
+  update on edits/undo; the Git baseline refreshes on open, focus, save, and
+  workspace reload. Non-Git and ignored files compare against their saved text.
+
+- Project folder context menus offer New File…, Paste, Delete, and Reveal in
+  Finder (Explorer on Windows). File menus offer Delete and Reveal. The project
+  header also offers New File and Paste; deleting the open project root is disabled.
+  New File asks for a filename and opens the new file. Paste copies clipboard
+  files/folders without overwriting, and rejects symbolic links/special files;
+  copies completed before an error remain on disk. Delete is permanent and asks
+  for confirmation. Operations save open buffers first, run in the background,
+  and refresh the tree while preserving expanded folders.
+
 - Search Everywhere now searches saved file contents, shows a preview and line
   number, and opens the first matching line. Name/path matches appear first.
 - Search skips hidden directories and `node_modules` at every depth; hidden files

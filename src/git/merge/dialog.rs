@@ -1,4 +1,4 @@
-use super::{Conflict, MergeRequest, Progress, Session};
+use super::{Conflict, GitAction, Operation, Progress, Session};
 use crate::git::RepositoryChanged;
 use gpui_kit::{
     component::{
@@ -28,6 +28,7 @@ struct Resolver {
 pub(in crate::git) struct MergeDialog {
     directory: PathBuf,
     incoming_label: String,
+    operation: Operation,
     session: Option<Session>,
     files: Vec<String>,
     resolver: Option<Resolver>,
@@ -43,10 +44,11 @@ impl MergeDialog {
         self.busy
     }
 
-    pub fn new(directory: PathBuf, incoming_label: String) -> Self {
+    pub fn new(directory: PathBuf, incoming_label: String, operation: Operation) -> Self {
         Self {
             directory,
             incoming_label,
+            operation,
             session: None,
             files: vec![],
             resolver: None,
@@ -56,16 +58,11 @@ impl MergeDialog {
         }
     }
 
-    pub fn open(
-        view: &Entity<Self>,
-        request: Option<MergeRequest>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    pub fn open(view: &Entity<Self>, request: GitAction, window: &mut Window, cx: &mut App) {
         let content = view.clone();
-        window.open_dialog(cx, move |dialog, window, _| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             dialog
-                .title("Merge branches")
+                .title(content.read(cx).operation.title())
                 .width((window.viewport_size().width - px(32.)).min(px(1240.)))
                 .overlay_closable(false)
                 .keyboard(false)
@@ -76,8 +73,9 @@ impl MergeDialog {
             let directory = this.directory.clone();
             this.run(
                 move || match request {
-                    Some(request) => super::start(&request),
-                    None => super::inspect(&directory),
+                    GitAction::Merge(request) => super::start(&request),
+                    GitAction::CherryPick(request) => crate::git::cherry_pick::start(&request),
+                    GitAction::Resume => super::inspect(&directory),
                 },
                 window,
                 cx,
@@ -108,10 +106,13 @@ impl MergeDialog {
                 match result {
                     Ok(progress) => {
                         this.directory = progress.root;
-                        if this.incoming_label == "pending merge"
+                        if this.incoming_label == "pending operation"
                             && let Some(session) = &progress.session
                         {
                             this.incoming_label = session.incoming.chars().take(8).collect();
+                        }
+                        if let Some(session) = &progress.session {
+                            this.operation = session.operation;
                         }
                         this.session = progress.session;
                         this.files = progress.files;
@@ -416,7 +417,11 @@ impl MergeDialog {
                             .child(
                                 div().flex_1().min_h_0().child(
                                     Editor::new(&resolver.result)
-                                        .aria_label("Merge result")
+                                        .aria_label(if self.operation == Operation::CherryPick {
+                                            "Cherry-pick result"
+                                        } else {
+                                            "Merge result"
+                                        })
                                         .readonly(self.busy || resolver.delete)
                                         .size_full(),
                                 ),
@@ -464,7 +469,11 @@ impl MergeDialog {
                             .child(
                                 div().flex_1().min_h_0().child(
                                     Editor::new(&resolver.theirs)
-                                        .aria_label("Incoming branch version")
+                                        .aria_label(if self.operation == Operation::CherryPick {
+                                            "Picked commit version"
+                                        } else {
+                                            "Incoming branch version"
+                                        })
                                         .readonly(true)
                                         .size_full(),
                                 ),
@@ -506,29 +515,125 @@ impl MergeDialog {
 
 impl Render for MergeDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().id("merge-dialog").test_support().gap_3().text_color(cx.theme().foreground)
-            .when(self.busy, |view| view.child(Label::new("Working…").text_sm()))
-            .when_some(self.error.as_ref(), |view, error| view.child(Label::new(error.clone()).id("merge-error").text_sm().text_color(cx.theme().danger)))
-            .when(self.resolver.is_some(), |view| view.child(self.resolver_view(window, cx)))
-            .when(self.resolver.is_none(), |view| view
-                .child(Label::new(if self.session.is_some() {
-                    if self.files.is_empty() { "All conflicts resolved · ready to complete the merge".into() }
-                    else { format!("{} conflicted {} · click a file to resolve it", self.files.len(), if self.files.len() == 1 { "file" } else { "files" }) }
-                } else if self.loaded && self.error.is_none() { "No merge in progress. No unresolved conflicts.".into() }
-                else { format!("Merge {} into the current branch", self.incoming_label) }).id("merge-summary").text_sm())
-                .child(v_flex().id("conflicted-files").max_h(px(300.)).overflow_y_scroll().gap_1()
-                    .children(self.files.iter().enumerate().map(|(index, path)| {
-                        let path = path.clone();
-                        Button::new(("resolve-file", index)).ghost().label(path.clone()).disabled(self.busy)
-                            .on_click(cx.listener(move |this, _, window, cx| this.open_file(path.clone(), window, cx)))
-                    })))
-                .when(self.session.is_some(), |view| view.child(Label::new("Apply & Stage each file, then Complete Merge. Closing leaves the merge in progress.").text_xs()))
-                .child(h_flex().gap_2().justify_end()
-                    .child(Button::new("close-merge").small().label("Close").disabled(self.busy).on_click(|_, window, cx| window.close_dialog(cx)))
-                    .child(Button::new("refresh-conflicts").small().label("Refresh").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
-                    .when(self.session.is_some(), |row| row.child(Button::new("complete-merge").primary().small().label("Complete Merge").disabled(self.busy || !self.files.is_empty()).on_click(cx.listener(|this, _, window, cx| {
-                        let Some(session) = this.session.clone() else { return; };
-                        this.run(move || { super::finish(&session)?; super::inspect(&session.root) }, window, cx);
-                    }))))))
+        v_flex()
+            .id("merge-dialog")
+            .test_support()
+            .gap_3()
+            .text_color(cx.theme().foreground)
+            .when(self.busy, |view| {
+                view.child(Label::new("Working…").text_sm())
+            })
+            .when_some(self.error.as_ref(), |view, error| {
+                view.child(
+                    Label::new(error.clone())
+                        .id("merge-error")
+                        .text_sm()
+                        .text_color(cx.theme().danger),
+                )
+            })
+            .when(self.resolver.is_some(), |view| {
+                view.child(self.resolver_view(window, cx))
+            })
+            .when(self.resolver.is_none(), |view| {
+                view.child(
+                    Label::new(if self.session.is_some() {
+                        if self.files.is_empty() {
+                            format!(
+                                "All conflicts resolved · ready to complete the {}",
+                                self.operation.name()
+                            )
+                        } else {
+                            format!(
+                                "{} conflicted {} · click a file to resolve it",
+                                self.files.len(),
+                                if self.files.len() == 1 {
+                                    "file"
+                                } else {
+                                    "files"
+                                }
+                            )
+                        }
+                    } else if self.loaded && self.error.is_none() {
+                        format!(
+                            "No {} in progress. No unresolved conflicts.",
+                            self.operation.name()
+                        )
+                    } else {
+                        format!("{} · {}", self.operation.title(), self.incoming_label)
+                    })
+                    .id("merge-summary")
+                    .text_sm(),
+                )
+                .child(
+                    v_flex()
+                        .id("conflicted-files")
+                        .max_h(px(300.))
+                        .overflow_y_scroll()
+                        .gap_1()
+                        .children(self.files.iter().enumerate().map(|(index, path)| {
+                            let path = path.clone();
+                            Button::new(("resolve-file", index))
+                                .ghost()
+                                .label(path.clone())
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_file(path.clone(), window, cx)
+                                }))
+                        })),
+                )
+                .when(self.session.is_some(), |view| {
+                    view.child(
+                        Label::new(format!(
+                            "Apply & Stage each file, then {}. Closing leaves the {} in progress.",
+                            self.operation.complete_label(),
+                            self.operation.name()
+                        ))
+                        .text_xs(),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("close-merge")
+                                .small()
+                                .label("Close")
+                                .disabled(self.busy)
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("refresh-conflicts")
+                                .small()
+                                .label("Refresh")
+                                .disabled(self.busy)
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.refresh(window, cx)),
+                                ),
+                        )
+                        .when(self.session.is_some(), |row| {
+                            row.child(
+                                Button::new("complete-merge")
+                                    .primary()
+                                    .small()
+                                    .label(self.operation.complete_label())
+                                    .disabled(self.busy || !self.files.is_empty())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let Some(session) = this.session.clone() else {
+                                            return;
+                                        };
+                                        this.run(
+                                            move || {
+                                                super::finish(&session)?;
+                                                super::inspect(&session.root)
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                        }),
+                )
+            })
     }
 }

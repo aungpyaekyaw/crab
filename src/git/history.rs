@@ -25,7 +25,7 @@ pub(super) struct History {
     pub branches: Vec<Branch>,
     pub current_branch: Option<String>,
     pub head: String,
-    pub merging: bool,
+    pub pending: Option<super::merge::Operation>,
 }
 
 #[derive(Clone, Debug)]
@@ -122,18 +122,23 @@ pub(super) fn read_history(directory: &Path) -> Result<History, String> {
         .ok()
         .map(|value| String::from_utf8_lossy(&value).trim().to_owned())
         .unwrap_or_default();
-    let merging = git(directory, &["rev-parse", "--verify", "MERGE_HEAD"]).is_ok();
+    let pending = [
+        super::merge::Operation::Merge,
+        super::merge::Operation::CherryPick,
+    ]
+    .into_iter()
+    .find(|operation| git(directory, &["rev-parse", "--verify", operation.head()]).is_ok());
     Ok(History {
         commits,
         truncated,
         branches,
         current_branch,
         head,
-        merging,
+        pending,
     })
 }
 
-fn valid_id(value: &str) -> bool {
+pub(super) fn valid_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 

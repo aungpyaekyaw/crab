@@ -221,3 +221,166 @@ fn tree_rows_keep_icons_aligned_and_scroll_long_names(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn context_menus_offer_folder_and_file_actions_and_validate_new_filename(cx: &mut TestAppContext) {
+    use crate::project::{ProjectOperation, ProjectOperationRequested};
+    use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, component::WindowExt};
+    use std::{cell::RefCell, rc::Rc};
+
+    let directory = TestDirectory::new();
+    fs::create_dir(directory.0.join("folder")).unwrap();
+    fs::write(directory.0.join("file.txt"), "keep").unwrap();
+    let entries = read_directory(&directory.0).unwrap();
+    cx.update(gpui_kit::init);
+    let mut view = None;
+    let handle = cx.add_window(|window, cx| {
+        let tree = cx.new(|cx| ProjectTree::new(&directory.0, &entries, cx));
+        view = Some(tree.clone());
+        Root::new(tree, window, cx)
+    });
+    let view = view.unwrap();
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = view.update(cx, |_, cx| {
+        let requests = requests.clone();
+        cx.subscribe(
+            &cx.entity(),
+            move |_, _, event: &ProjectOperationRequested, _| {
+                requests.borrow_mut().push(event.clone())
+            },
+        )
+    });
+    let right_click = |label: &str, cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let point = window.find_by_label(label).bounds().center();
+            window.pointer_down(point, MouseButton::Right, cx);
+            window.pointer_up(point, MouseButton::Right, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    right_click("folder", cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        for (index, label) in ["New File…", "Paste", "Delete", super::menu::REVEAL_LABEL]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                window.within("popup-menu").find(index).label(),
+                Some(*label)
+            );
+        }
+        assert_eq!(
+            window.within("popup-menu").find(1usize).disabled(),
+            Some(true)
+        );
+        window.within("popup-menu").click(0usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        assert!(window.find_by_label("Create").visible());
+        assert!(window.find_by_label("Cancel").visible());
+        window.input("../escape", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(requests.borrow().is_empty());
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        assert_eq!(
+            window.find("new-file-error").value(),
+            Some("Enter a filename without a directory path.")
+        );
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("new.txt", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(requests.borrow().len(), 1);
+    assert!(
+        matches!(&requests.borrow()[0].operation, ProjectOperation::NewFile { directory: path, name } if path == &directory.0.join("folder") && name == "new.txt")
+    );
+
+    cx.update(|cx| {
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                vec![directory.0.join("file.txt")].into(),
+            ))],
+        })
+    });
+    right_click("folder", cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(
+            window.within("popup-menu").find(1usize).disabled(),
+            Some(true)
+        );
+        window.within("popup-menu").click(1usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        matches!(&requests.borrow()[1].operation, ProjectOperation::Paste { directory: path, sources } if path == &directory.0.join("folder") && sources == &vec![directory.0.join("file.txt")])
+    );
+
+    right_click("file.txt", cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(0usize).label(),
+            Some("Delete")
+        );
+        assert_eq!(
+            window.within("popup-menu").find(1usize).label(),
+            Some(super::menu::REVEAL_LABEL)
+        );
+        assert!(window.try_find_by_label("New File…").is_none());
+        window.within("popup-menu").click(0usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(requests.borrow().len(), 2);
+    assert_eq!(
+        fs::read_to_string(directory.0.join("file.txt")).unwrap(),
+        "keep"
+    );
+
+    right_click("folder", cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.within("popup-menu").click(2usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        matches!(&requests.borrow()[2].operation, ProjectOperation::Delete(path) if path == &directory.0.join("folder"))
+    );
+}

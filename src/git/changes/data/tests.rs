@@ -162,3 +162,46 @@ fn parses_nul_paths_and_places_conflicts_only_in_unstaged() {
     assert_eq!(ignored[0].status, '!');
     assert_eq!(ignored[0].path, "cache/");
 }
+
+#[test]
+fn editor_baseline_uses_head_including_staged_edits_and_new_files() {
+    let directory = repository();
+    let root = directory.0.canonicalize().unwrap();
+    assert_eq!(
+        read_head_text(&root.join("file.txt")).unwrap().as_deref(),
+        Some("same\noriginal\nend\n")
+    );
+    let name = "new [한글].txt";
+    fs::write(root.join(name), "new").unwrap();
+    assert_eq!(
+        read_head_text(&root.join(name)).unwrap(),
+        Some(String::new())
+    );
+    git(&directory, &["--literal-pathspecs", "add", "--", name]);
+    assert_eq!(
+        read_head_text(&root.join(name)).unwrap(),
+        Some(String::new())
+    );
+    fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    fs::write(root.join("ignored.txt"), "ignored").unwrap();
+    assert_eq!(read_head_text(&root.join("ignored.txt")).unwrap(), None);
+    git(&directory, &["commit", "-m", "Commit staged files"]);
+    assert_eq!(
+        read_head_text(&root.join(name)).unwrap().as_deref(),
+        Some("new")
+    );
+}
+
+#[test]
+fn editor_baseline_handles_unborn_and_non_git_folders() {
+    let directory = TestDirectory::new();
+    let path = directory.0.join("file.txt");
+    fs::write(&path, "new").unwrap();
+    let path = path.canonicalize().unwrap();
+    assert_eq!(read_head_text(&path).unwrap(), None);
+    git(
+        &directory,
+        &["init", "--initial-branch=main", "--template="],
+    );
+    assert_eq!(read_head_text(&path).unwrap(), Some(String::new()));
+}

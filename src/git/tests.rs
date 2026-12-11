@@ -160,8 +160,8 @@ fn branch_submenus_merge_and_resolve_each_file(cx: &mut TestAppContext) {
             cx.subscribe_in(
                 &cx.entity(),
                 window,
-                |this, _, request: &super::MergeRequest, window, cx| {
-                    this.begin_merge(Some(request.clone()), window, cx)
+                |this, _, request: &super::GitAction, window, cx| {
+                    this.begin_operation(request.clone(), window, cx)
                 },
             )
         }));
@@ -175,18 +175,11 @@ fn branch_submenus_merge_and_resolve_each_file(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let history = view.read(cx).history.as_ref().unwrap();
-        let current = history
-            .commits
-            .iter()
-            .position(|c| c.id == request.head)
-            .unwrap();
         let incoming = history
             .commits
             .iter()
             .position(|c| c.id == request.tip)
             .unwrap();
-        window.right_click(("commit", current), cx);
-        assert!(window.try_find("popup-menu").is_none());
         window.right_click(("commit", incoming), cx);
     })
     .unwrap();
@@ -205,7 +198,10 @@ fn branch_submenus_merge_and_resolve_each_file(cx: &mut TestAppContext) {
             window.within("popup-menu").find(2usize).label(),
             Some("Branch 'origin/main'")
         );
-        assert!(window.within("popup-menu").try_find(3usize).is_none());
+        assert_eq!(
+            window.within("popup-menu").find(3usize).label(),
+            Some("Cherry-pick")
+        );
         window.within("popup-menu").click(2usize, cx);
         assert_eq!(
             window.within("submenu").find(0usize).label(),
@@ -293,5 +289,178 @@ fn branch_submenus_merge_and_resolve_each_file(cx: &mut TestAppContext) {
             .unwrap()
             .contains("purple")
     );
+    drop(subscription);
+}
+
+#[gpui_kit::test]
+fn cherry_pick_menu_resolves_conflicts_and_resumes_after_closing(cx: &mut TestAppContext) {
+    let (directory, request) = super::merge::tests::repository();
+    cx.update(gpui_kit::init);
+    let mut subscription = None;
+    let mut view = None;
+    let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let log = cx.new(GitLog::new);
+        subscription = Some(log.update(cx, |_, cx| {
+            cx.subscribe_in(
+                &cx.entity(),
+                window,
+                |this, _, action: &super::GitAction, window, cx| {
+                    this.begin_operation(action.clone(), window, cx);
+                },
+            )
+        }));
+        log.update(cx, |log, cx| log.set_directory(directory.0.clone(), cx));
+        view = Some(log.clone());
+        Root::new(log, window, cx)
+    });
+    let view = view.unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let index = view
+            .read(cx)
+            .history
+            .as_ref()
+            .unwrap()
+            .commits
+            .iter()
+            .position(|commit| commit.id == request.tip)
+            .unwrap();
+        window.right_click(("commit", index), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(2usize).label(),
+            Some("Cherry-pick")
+        );
+        window.within("popup-menu").click(2usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("merge-dialog").visible());
+        assert_eq!(
+            window.find("complete-merge").label(),
+            Some("Complete Cherry-pick")
+        );
+        assert_eq!(window.find("complete-merge").disabled(), Some(true));
+        window.click("close-merge", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("resume-merge").label(),
+            Some("Resolve cherry-pick…")
+        );
+        // Reloading the log must detect the pending operation from Git, not dialog memory.
+        view.update(cx, |log, cx| {
+            log.merge_dialog = None;
+            log.refresh(cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("resume-merge", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    for _ in 0..2 {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("resolve-file", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("conflict-resolver").visible());
+            window.click("use-theirs-block", cx);
+            window.click("apply-resolution", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(window.find("complete-merge").disabled(), Some(true));
+        window.click("complete-merge", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("merge-summary").value(),
+            Some("No cherry-pick in progress. No unresolved conflicts.")
+        );
+    })
+    .unwrap();
+    assert_eq!(
+        git(&directory, &["rev-parse", "HEAD^"]).trim(),
+        request.head
+    );
+    assert_eq!(
+        git(&directory, &["log", "-1", "--format=%s"]).trim(),
+        "Incoming changes"
+    );
+    assert!(git(&directory, &["status", "--porcelain"]).is_empty());
+    drop(subscription);
+}
+
+#[gpui_kit::test]
+fn merge_commit_cherry_pick_menu_selects_the_requested_parent(cx: &mut TestAppContext) {
+    use std::{cell::RefCell, rc::Rc};
+    let directory = repository();
+    let selected = Rc::new(RefCell::new(None));
+    let mut subscription = None;
+    let mut view = None;
+    cx.update(gpui_kit::init);
+    let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let log = cx.new(GitLog::new);
+        let selected = selected.clone();
+        subscription = Some(log.update(cx, |_, cx| {
+            cx.subscribe(&cx.entity(), move |_, _, action: &super::GitAction, _| {
+                if let super::GitAction::CherryPick(request) = action {
+                    *selected.borrow_mut() = Some(request.clone());
+                }
+            })
+        }));
+        log.update(cx, |log, cx| log.set_directory(directory.0.clone(), cx));
+        view = Some(log.clone());
+        Root::new(log, window, cx)
+    });
+    let view = view.unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.right_click(("commit", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(0usize).label(),
+            Some("Cherry-pick")
+        );
+        window.within("popup-menu").click(0usize, cx);
+        let parent = &view.read(cx).history.as_ref().unwrap().commits[0].parents[1];
+        assert_eq!(
+            window.within("submenu").find(1usize).label(),
+            Some(format!("Relative to parent 2 ({})", &parent[..8]).as_str())
+        );
+        window.within("submenu").click(1usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(selected.borrow().as_ref().unwrap().mainline, Some(2));
     drop(subscription);
 }

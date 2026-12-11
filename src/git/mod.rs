@@ -15,12 +15,14 @@ use gpui_kit::{
 
 pub(crate) mod branch;
 pub(crate) mod changes;
+mod cherry_pick;
 mod graph;
 mod history;
 mod merge;
-pub(crate) use merge::MergeRequest;
+pub(crate) use merge::{CherryPickRequest, GitAction};
+use merge::{MergeRequest, Operation};
 pub(crate) struct RepositoryChanged(pub PathBuf);
-impl EventEmitter<MergeRequest> for GitLog {}
+impl EventEmitter<GitAction> for GitLog {}
 impl EventEmitter<RepositoryChanged> for GitLog {}
 
 use history::{ChangedFile, Commit, History};
@@ -96,9 +98,9 @@ impl GitLog {
         cx.notify();
     }
 
-    pub(crate) fn begin_merge(
+    pub(crate) fn begin_operation(
         &mut self,
-        request: Option<MergeRequest>,
+        request: GitAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -108,10 +110,33 @@ impl GitLog {
         let Some(directory) = self.directory.clone() else {
             return;
         };
-        let label = request
-            .as_ref()
-            .map_or_else(|| "pending merge".to_owned(), |r| r.branch.clone());
-        let dialog = cx.new(|_| merge::dialog::MergeDialog::new(directory, label));
+        let requested_directory = match &request {
+            GitAction::Merge(request) => Some(&request.directory),
+            GitAction::CherryPick(request) => Some(&request.directory),
+            GitAction::Resume => None,
+        };
+        if requested_directory.is_some_and(|requested| requested != &directory) {
+            self.merge_error(
+                "The project changed. Reopen the commit menu and try again.",
+                cx,
+            );
+            return;
+        }
+        let (operation, label) = match &request {
+            GitAction::Merge(request) => (Operation::Merge, request.branch.clone()),
+            GitAction::CherryPick(request) => (
+                Operation::CherryPick,
+                request.commit.chars().take(8).collect(),
+            ),
+            GitAction::Resume => (
+                self.history
+                    .as_ref()
+                    .and_then(|history| history.pending)
+                    .unwrap_or(Operation::Merge),
+                "pending operation".into(),
+            ),
+        };
+        let dialog = cx.new(|_| merge::dialog::MergeDialog::new(directory, label, operation));
         self._merge_subscription = Some(cx.subscribe(
             &dialog,
             |this, _, event: &RepositoryChanged, cx| {
@@ -320,9 +345,15 @@ impl GitLog {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground),
             );
-        if requests.is_empty() {
-            return row.into_any_element();
-        }
+        let pick = CherryPickRequest {
+            directory: self.directory.clone().unwrap(),
+            current: history.current_branch.clone(),
+            head: history.head.clone(),
+            commit: commit.id.clone(),
+            mainline: None,
+        };
+        let parents = commit.parents.clone();
+        let disabled = history.pending.is_some() || self.merge_busy(cx);
         row.context_menu(move |mut menu, window, cx| {
             for request in &requests {
                 let request = request.clone();
@@ -340,13 +371,50 @@ impl GitLog {
                                 request.branch, request.current
                             ))
                             .on_click(move |_, _, cx| {
-                                let _ = log.update(cx, |_, cx| cx.emit(request.clone()));
+                                let _ = log
+                                    .update(cx, |_, cx| cx.emit(GitAction::Merge(request.clone())));
                             }),
                         )
                     },
                 );
             }
-            menu
+            if parents.len() > 1 {
+                let parents = parents.clone();
+                let pick = pick.clone();
+                let log = log.clone();
+                menu.submenu("Cherry-pick", window, cx, move |mut menu, _, _| {
+                    for (index, parent) in parents.iter().enumerate() {
+                        let mut pick = pick.clone();
+                        pick.mainline = Some(index + 1);
+                        let log = log.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(format!(
+                                "Relative to parent {} ({})",
+                                index + 1,
+                                &parent[..8]
+                            ))
+                            .disabled(disabled)
+                            .on_click(move |_, _, cx| {
+                                let _ = log.update(cx, |_, cx| {
+                                    cx.emit(GitAction::CherryPick(pick.clone()))
+                                });
+                            }),
+                        );
+                    }
+                    menu
+                })
+            } else {
+                let pick = pick.clone();
+                let log = log.clone();
+                menu.item(
+                    PopupMenuItem::new("Cherry-pick")
+                        .disabled(disabled)
+                        .on_click(move |_, _, cx| {
+                            let _ = log
+                                .update(cx, |_, cx| cx.emit(GitAction::CherryPick(pick.clone())));
+                        }),
+                )
+            }
         })
         .into_any_element()
     }
@@ -500,16 +568,17 @@ impl Render for GitLog {
                         .text_color(cx.theme().danger),
                 )
             })
-            .when(self.history.as_ref().is_some_and(|h| h.merging), |panel| {
-                panel.child(
-                    Button::new("resume-merge")
-                        .small()
-                        .label("Resolve merge…")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.begin_merge(None, window, cx)),
-                        ),
-                )
-            })
+            .when_some(
+                self.history.as_ref().and_then(|h| h.pending),
+                |panel, operation| {
+                    panel.child(
+                        Button::new("resume-merge")
+                            .small()
+                            .label(format!("Resolve {}…", operation.name()))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(GitAction::Resume))),
+                    )
+                },
+            )
             .when_some(self.error.as_ref(), |panel, error| {
                 panel.child(
                     Label::new(error.clone())

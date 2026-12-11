@@ -20,7 +20,57 @@ pub(crate) struct MergeRequest {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct CherryPickRequest {
+    pub directory: PathBuf,
+    pub current: Option<String>,
+    pub head: String,
+    pub commit: String,
+    pub mainline: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum GitAction {
+    Merge(MergeRequest),
+    CherryPick(CherryPickRequest),
+    Resume,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Operation {
+    Merge,
+    CherryPick,
+}
+
+impl Operation {
+    pub fn head(self) -> &'static str {
+        match self {
+            Self::Merge => "MERGE_HEAD",
+            Self::CherryPick => "CHERRY_PICK_HEAD",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::CherryPick => "cherry-pick",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Merge => "Merge branches",
+            Self::CherryPick => "Cherry-pick commit",
+        }
+    }
+    pub fn complete_label(self) -> &'static str {
+        match self {
+            Self::Merge => "Complete Merge",
+            Self::CherryPick => "Complete Cherry-pick",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct Session {
+    pub operation: Operation,
     pub root: PathBuf,
     pub current: String,
     pub head: String,
@@ -34,7 +84,7 @@ pub(super) struct Progress {
     pub message: Option<String>,
 }
 
-fn text(directory: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn text(directory: &Path, args: &[&str]) -> Result<String, String> {
     String::from_utf8(git(directory, args)?)
         .map(|s| s.trim_end_matches(['\r', '\n']).to_owned())
         .map_err(|_| "Git returned a name that is not UTF-8.".into())
@@ -44,23 +94,30 @@ pub(super) fn inspect(directory: &Path) -> Result<Progress, String> {
     let root = PathBuf::from(text(directory, &["rev-parse", "--show-toplevel"])?)
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    let session = if let Ok(incoming) = text(&root, &["rev-parse", "--verify", "MERGE_HEAD"]) {
-        if incoming.lines().count() != 1 {
-            return Err("Resolve this multi-head merge with Git first.".into());
+    let mut session = None;
+    for operation in [Operation::Merge, Operation::CherryPick] {
+        if let Ok(incoming) = text(&root, &["rev-parse", "--verify", operation.head()]) {
+            if session.is_some() || incoming.lines().count() != 1 {
+                return Err("Resolve this multi-head Git operation with Git first.".into());
+            }
+            if operation == Operation::CherryPick {
+                check_sequence(&root)?;
+            }
+            let current = text(&root, &["symbolic-ref", "--quiet", "HEAD"])
+                .ok()
+                .and_then(|name| name.strip_prefix("refs/heads/").map(str::to_owned));
+            if operation == Operation::Merge && current.is_none() {
+                return Err("Merging requires a checked-out local branch.".into());
+            }
+            session = Some(Session {
+                operation,
+                current: current.unwrap_or_else(|| "detached HEAD".into()),
+                head: text(&root, &["rev-parse", "HEAD"])?,
+                incoming,
+                root: root.clone(),
+            });
         }
-        Some(Session {
-            current: text(&root, &["symbolic-ref", "--quiet", "HEAD"])
-                .map_err(|_| "Merging requires a checked-out local branch.")?
-                .strip_prefix("refs/heads/")
-                .ok_or("Merging requires a checked-out local branch.")?
-                .to_owned(),
-            head: text(&root, &["rev-parse", "HEAD"])?,
-            incoming,
-            root: root.clone(),
-        })
-    } else {
-        None
-    };
+    }
     let files = conflicted_files(&root)?;
     Ok(Progress {
         root,
@@ -91,9 +148,7 @@ pub(super) fn start(request: &MergeRequest) -> Result<Progress, String> {
         return Err("Merge source must be a local or remote-tracking branch.".into());
     }
     let mut progress = inspect(&request.directory)?;
-    if progress.session.is_some() || !progress.files.is_empty() {
-        return Err("A merge is already in progress. Use Resolve merge to continue it.".into());
-    }
+    check_idle(&progress)?;
     let root = PathBuf::from(text(&request.directory, &["rev-parse", "--show-toplevel"])?);
     if text(&root, &["symbolic-ref", "--quiet", "HEAD"])?
         != format!("refs/heads/{}", request.current)
@@ -107,66 +162,7 @@ pub(super) fn start(request: &MergeRequest) -> Result<Progress, String> {
     if request.reference == format!("refs/heads/{}", request.current) {
         return Err("Cannot merge a branch into itself.".into());
     }
-    if !git(
-        &root,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
-    )?
-    .is_empty()
-    {
-        return Err(
-            "Commit or stash your local changes (including untracked files) before merging.".into(),
-        );
-    }
-    // Git's merge strategies do not consistently honor --no-overwrite-ignore.
-    let ignored = git(
-        &root,
-        &[
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-            "-z",
-        ],
-    )?;
-    if !ignored.is_empty() {
-        let added = git(
-            &root,
-            &[
-                "diff",
-                "--no-renames",
-                "--name-only",
-                "--diff-filter=A",
-                "-z",
-                &request.head,
-                &request.tip,
-                "--",
-            ],
-        )?;
-        for ignored in ignored
-            .split(|byte| *byte == 0)
-            .filter(|path| !path.is_empty())
-        {
-            let ignored = ignored.strip_suffix(b"/").unwrap_or(ignored);
-            for added in added
-                .split(|byte| *byte == 0)
-                .filter(|path| !path.is_empty())
-            {
-                let contains = |parent: &[u8], child: &[u8]| {
-                    child == parent
-                        || child
-                            .strip_prefix(parent)
-                            .is_some_and(|suffix| suffix.starts_with(b"/"))
-                };
-                if contains(ignored, added) || contains(added, ignored) {
-                    return Err(format!(
-                        "Move or back up the ignored path '{}' before merging; the incoming branch would overwrite it.",
-                        String::from_utf8_lossy(ignored)
-                    ));
-                }
-            }
-        }
-    }
+    check_worktree(&root, Some(&request.head), &request.tip)?;
     // Keep a merge session until all conflicts are staged; never invoke an interactive editor.
     let outcome = git(
         &root,
@@ -196,17 +192,122 @@ pub(super) fn start(request: &MergeRequest) -> Result<Progress, String> {
     Ok(progress)
 }
 
+pub(super) fn check_sequence(root: &Path) -> Result<(), String> {
+    for state in ["sequencer", "rebase-merge", "rebase-apply", "REVERT_HEAD"] {
+        let path = text(root, &["rev-parse", "--git-path", state])?;
+        if root.join(path).exists() {
+            return Err("Finish or abort the active rebase, revert, or multi-commit sequence with Git first.".into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_idle(progress: &Progress) -> Result<(), String> {
+    if progress.session.is_some() || !progress.files.is_empty() {
+        return Err(
+            "A Git operation is already in progress. Resolve it before starting another.".into(),
+        );
+    }
+    check_sequence(&progress.root)
+}
+
+pub(super) fn check_worktree(
+    root: &Path,
+    before: Option<&str>,
+    incoming: &str,
+) -> Result<(), String> {
+    if !git(
+        root,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+    )?
+    .is_empty()
+    {
+        return Err(
+            "Commit or stash your local changes (including untracked files) before merging or cherry-picking.".into(),
+        );
+    }
+    // Git's merge strategies do not consistently honor --no-overwrite-ignore.
+    let ignored = git(
+        root,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            "-z",
+        ],
+    )?;
+    if !ignored.is_empty() {
+        let changed = if let Some(before) = before {
+            git(
+                root,
+                &[
+                    "diff",
+                    "--no-renames",
+                    "--name-only",
+                    "-z",
+                    before,
+                    incoming,
+                    "--",
+                ],
+            )?
+        } else {
+            git(
+                root,
+                &[
+                    "diff-tree",
+                    "--root",
+                    "--no-commit-id",
+                    "--no-renames",
+                    "--name-only",
+                    "-r",
+                    "-z",
+                    incoming,
+                    "--",
+                ],
+            )?
+        };
+        for ignored in ignored
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+        {
+            let ignored = ignored.strip_suffix(b"/").unwrap_or(ignored);
+            for incoming_path in changed
+                .split(|byte| *byte == 0)
+                .filter(|path| !path.is_empty())
+            {
+                let contains = |parent: &[u8], child: &[u8]| {
+                    child == parent
+                        || child
+                            .strip_prefix(parent)
+                            .is_some_and(|suffix| suffix.starts_with(b"/"))
+                };
+                if contains(ignored, incoming_path) || contains(incoming_path, ignored) {
+                    return Err(format!(
+                        "Move or back up the ignored path '{}' before changing Git; the incoming commit could overwrite it.",
+                        String::from_utf8_lossy(ignored)
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Session {
     fn check(&self) -> Result<(), String> {
         let active = inspect(&self.root)?
             .session
-            .ok_or("This merge is no longer in progress. Refresh the Git Log.")?;
-        if active.head != self.head
+            .ok_or("This Git operation is no longer in progress. Refresh the Git Log.")?;
+        if active.operation != self.operation
+            || active.head != self.head
             || active.current != self.current
             || active.incoming != self.incoming
         {
             return Err(
-                "The active merge changed. Close this dialog and reopen Resolve merge.".into(),
+                "The active Git operation changed. Close this dialog and reopen the resolver."
+                    .into(),
             );
         }
         Ok(())
@@ -216,9 +317,20 @@ impl Session {
 pub(super) fn finish(session: &Session) -> Result<(), String> {
     session.check()?;
     if !conflicted_files(&session.root)?.is_empty() {
-        return Err("Resolve every conflicted file before completing the merge.".into());
+        return Err("Resolve every conflicted file before completing this operation.".into());
     }
-    git(&session.root, &["commit", "--no-edit"])?;
+    let mut args = vec!["commit", "--no-edit"];
+    if session.operation == Operation::CherryPick {
+        // Reuse the source message so Git's conflict-list comments are not committed.
+        args.extend([
+            "--allow-empty",
+            "--allow-empty-message",
+            "--reuse-message",
+            &session.incoming,
+            "--cleanup=verbatim",
+        ]);
+    }
+    git(&session.root, &args)?;
     Ok(())
 }
 

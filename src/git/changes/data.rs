@@ -138,6 +138,45 @@ pub(super) fn validate_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn read_head_text(path: &Path) -> Result<Option<String>, String> {
+    let directory = path.parent().ok_or("File has no parent directory.")?;
+    let Ok(root) = git(directory, &["rev-parse", "--show-toplevel"]) else {
+        return Ok(None);
+    };
+    let root = String::from_utf8(root).map_err(|_| "Repository path is not UTF-8.")?;
+    let root = PathBuf::from(root.trim_end_matches(['\r', '\n']));
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let path = path
+        .strip_prefix(&canonical_root)
+        .map_err(|_| "File is outside the repository.")?
+        .to_str()
+        .ok_or("Filename is not UTF-8.")?;
+    validate_path(path)?;
+    let listed = git(
+        &root,
+        &[
+            "--literal-pathspecs",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            path,
+        ],
+    )?;
+    if listed.is_empty() {
+        return Ok(None);
+    }
+    let bytes = head_blob(&root, path)?;
+    if bytes.contains(&0) {
+        return Err("The committed file contains binary data.".into());
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| "The committed file is not UTF-8 text.".into())
+}
+
 fn head_blob(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     if git(root, &["rev-parse", "--verify", "HEAD"]).is_err() {
         return Ok(Vec::new());
