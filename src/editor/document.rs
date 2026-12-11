@@ -118,6 +118,7 @@ impl Document {
         let provider = Rc::new(Provider(services.clone()));
         self.input.update(cx, |input, _| {
             input.lsp_mut().completion_provider = Some(provider.clone());
+            input.lsp_mut().code_action_providers = vec![provider.clone()];
             input.lsp_mut().hover_provider = Some(provider);
         });
         self.services = Some(services.clone());
@@ -239,13 +240,14 @@ impl Document {
 }
 
 impl Render for Document {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .relative()
             .size_full()
             .min_h_0()
             .child(
                 Editor::new(&self.input)
+                    .readonly(self.input.read(cx).is_readonly())
                     .aria_label("File contents")
                     .font_family("JetBrains Mono")
                     .text_size(px(14.))

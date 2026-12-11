@@ -56,11 +56,11 @@ pub(super) fn run(root: &Path, operation: Operation) -> Result<Outcome, String> 
                 }
                 data::validate_path(&change.path)?;
                 paths.push(change.path.as_str());
-                if change.status == 'R' {
-                    if let Some(previous) = &change.previous {
-                        data::validate_path(previous)?;
-                        paths.push(previous.as_str());
-                    }
+                if change.status == 'R'
+                    && let Some(previous) = &change.previous
+                {
+                    data::validate_path(previous)?;
+                    paths.push(previous.as_str());
                 }
             }
             let mut args = if group == Group::Unstaged {

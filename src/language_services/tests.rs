@@ -110,7 +110,7 @@ fn lsp_frames_use_byte_lengths_and_reject_bad_headers() {
     });
 }
 
-fn document(root: &Path, path: &Path, service: Service, text: &str) -> DocumentServices {
+pub(super) fn document(root: &Path, path: &Path, service: Service, text: &str) -> DocumentServices {
     DocumentServices {
         uri: uri(path).unwrap(),
         language: language_id(path).unwrap(),

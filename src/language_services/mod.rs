@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 mod client;
+mod imports;
 mod providers;
 pub(crate) use providers::Provider;
 pub(crate) use providers::editor_range;
@@ -413,3 +414,6 @@ pub(crate) async fn format(path: PathBuf, text: String, config: Config) -> Resul
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod import_tests;

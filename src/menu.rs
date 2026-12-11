@@ -84,6 +84,11 @@ pub(crate) fn init(cx: &mut App) {
         ),
         KeyBinding::new("alt-shift-f", FormatDocument, None),
         KeyBinding::new(
+            "alt-enter",
+            gpui_kit::component::input::ToggleCodeActions,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
             "ctrl-space",
             gpui_kit::component::input::ShowCompletions,
             Some("Input && mode == editor"),

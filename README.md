@@ -37,6 +37,12 @@ Optional integrations require Node.js and the relevant language tools in the
 project you are editing, or installed and authenticated Codex / Claude Code CLIs.
 Configure executable paths and preferences in **Settings**.
 
+In JavaScript/TypeScript files (including JSX/TSX), type a symbol or press
+**Ctrl+Space**, then choose a completion to insert its import automatically.
+For an unresolved symbol already in the file, place the caret on it and press
+**Option+Enter** on macOS / **Alt+Enter** elsewhere to choose an import.
+Both use the project's TypeScript language service and support Undo.
+
 To build and open a macOS app bundle:
 
 ```sh

@@ -25,6 +25,7 @@ struct Inner {
     pending: Mutex<HashMap<u64, smol::channel::Sender<Result<Value>>>>,
     next_id: AtomicU64,
     pull_diagnostics: AtomicBool,
+    resolve_completion: AtomicBool,
     pub diagnostics: Mutex<HashMap<String, Value>>,
     pub error: Mutex<Option<String>>,
     settings: Value,
@@ -73,6 +74,7 @@ impl Client {
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             pull_diagnostics: AtomicBool::new(false),
+            resolve_completion: AtomicBool::new(false),
             diagnostics: Mutex::new(HashMap::new()),
             error: Mutex::new(None),
             settings: configuration(service, root),
@@ -115,13 +117,16 @@ impl Client {
                 "workspace":{"configuration":true,"workspaceFolders":true},
                 "textDocument":{
                     "synchronization":{"didSave":true},
-                    "completion":{"completionItem":{"snippetSupport":false,"insertReplaceSupport":true}},
+                    "completion":{"completionItem":{"snippetSupport":false,"insertReplaceSupport":true,
+                        "labelDetailsSupport":true,"resolveSupport":{"properties":["detail","documentation","additionalTextEdits"]}}},
+                    "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix"]}}},
                     "hover":{"contentFormat":["markdown","plaintext"]},
                     "diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},
                     "publishDiagnostics":{"versionSupport":true}
                 }
             },
             "initializationOptions":{"userLanguages":{"typescriptreact":"javascriptreact"},"provideFormatter":false,
+                "preferences":{"includeCompletionsForModuleExports":true,"includeCompletionsForImportStatements":true,"includeCompletionsWithInsertText":true},
                 "tsserver":{"path":if service == Service::TypeScript && !typescript_sdk.is_empty() { Some(Path::new(typescript_sdk).join("lib/tsserver.js")) } else { None }}}
         })).await?;
         let encoding = capabilities
@@ -136,6 +141,13 @@ impl Client {
             capabilities
                 .pointer("/capabilities/diagnosticProvider")
                 .is_some_and(|v| !v.is_null() && v != false),
+            Ordering::Relaxed,
+        );
+        client.0.resolve_completion.store(
+            capabilities
+                .pointer("/capabilities/completionProvider/resolveProvider")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             Ordering::Relaxed,
         );
         client.notify("initialized", json!({})).await?;
@@ -175,6 +187,9 @@ impl Client {
     pub async fn notify(&self, method: &str, params: Value) -> Result<()> {
         self.write(json!({"jsonrpc":"2.0","method":method,"params":params}))
             .await
+    }
+    pub fn resolves_completions(&self) -> bool {
+        self.0.resolve_completion.load(Ordering::Relaxed)
     }
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
         if let Some(error) = self.error() {
@@ -341,7 +356,7 @@ fn configuration(service: Service, root: &Path) -> Value {
             json!({"editor":{"tabSize":2},"tailwindCSS":{"validate":true,"suggestions":true,"hovers":true,"classAttributes":["class","className","ngClass"],"includeLanguages":{},"experimental":{},"lint":{"cssConflict":"warning","invalidApply":"error","invalidScreen":"error","invalidVariant":"error","invalidConfigPath":"error","invalidTailwindDirective":"error","recommendedVariantOrder":"warning"}}})
         }
         _ => {
-            json!({"typescript":{"suggest":{"completeFunctionCalls":false}},"javascript":{},"formattingOptions":{"tabSize":2,"insertSpaces":true}})
+            json!({"typescript":{"suggest":{"completeFunctionCalls":false,"autoImports":true}},"javascript":{"suggest":{"autoImports":true}},"formattingOptions":{"tabSize":2,"insertSpaces":true}})
         }
     }
 }

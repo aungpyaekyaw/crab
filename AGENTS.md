@@ -7,6 +7,13 @@ Consult the source and Git history when these notes differ from the implementati
 
 ## Recent progress
 
+- JavaScript/TypeScript completions resolve the selected item and apply its
+  symbol replacement and import edits together, with one Undo and correct caret
+  placement. Module descriptions distinguish same-named exports. Option/Alt+Enter
+  offers TypeScript import quick fixes at the caret. Stale, read-only, overlapping,
+  and cross-file edits are rejected. GPUI Base 0.13.0 is vendored for completion
+  resolution and atomic edit support; see `vendor/gpui-base/UPSTREAM.md`.
+
 - Every Git Log commit has a Cherry-pick context menu. Merge commits offer parent
   selection. Clean picks commit automatically; conflicts use the existing
   three-pane resolver, Apply & Stage, and Complete Cherry-pick. Resolve
