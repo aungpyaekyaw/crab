@@ -1,3 +1,4 @@
+use super::repositories;
 use gpui_kit::{
     component::{
         ActiveTheme, Disableable, IconName, Sizable, WindowExt,
@@ -7,14 +8,18 @@ use gpui_kit::{
         h_flex,
         input::{InputEvent, Textarea, TextareaState},
         label::Label,
-        menu::{ContextMenuExt, PopupMenuItem},
+        menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
         scroll::{Scrollbar, ScrollbarMode},
         v_flex,
     },
     prelude::FluentBuilder,
     *,
 };
-use std::{collections::HashSet, path::PathBuf, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::Duration,
+};
 mod data;
 mod operations;
 mod view;
@@ -28,6 +33,8 @@ pub(crate) struct EditFileRequested(pub PathBuf);
 
 pub(crate) struct CommitPanel {
     directory: Option<PathBuf>,
+    repositories: Option<Vec<PathBuf>>,
+    drafts: HashMap<PathBuf, String>,
     checked: HashSet<(Group, String)>,
     message: Entity<TextareaState>,
     busy: bool,
@@ -57,6 +64,8 @@ impl CommitPanel {
         let subscription = cx.subscribe(&message, |_, _, _: &InputEvent, cx| cx.notify());
         Self {
             directory: None,
+            repositories: None,
+            drafts: HashMap::new(),
             checked: HashSet::new(),
             message,
             busy: false,
@@ -78,6 +87,8 @@ impl CommitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.repositories = None;
+        self.drafts.clear();
         self.checked.clear();
         self.notice = None;
         self.error = None;
@@ -90,6 +101,40 @@ impl CommitPanel {
         self.selected = None;
         self.refresh(cx);
     }
+    fn select_repository(
+        &mut self,
+        directory: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy
+            || self.directory.as_ref() == Some(&directory)
+            || !self
+                .repositories
+                .as_ref()
+                .is_some_and(|roots| roots.contains(&directory))
+        {
+            return;
+        }
+        if let Some(previous) = &self.directory {
+            self.drafts
+                .insert(previous.clone(), self.message.read(cx).value().to_string());
+        }
+        let draft = self.drafts.get(&directory).cloned().unwrap_or_default();
+        self.message
+            .update(cx, |input, cx| input.set_value(draft, window, cx));
+        self.directory = Some(directory);
+        self.checked.clear();
+        self.selected = None;
+        self.status = None;
+        self.notice = None;
+        self.error = None;
+        self._load = None;
+        self.loading = false;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.refresh(cx);
+    }
+
     pub(crate) fn show(&mut self, visible: bool, cx: &mut Context<Self>) {
         self._poll = None;
         if !visible {
@@ -113,12 +158,26 @@ impl CommitPanel {
             return;
         };
         self.loading = true;
+        let discover = self.repositories.is_none();
         self._load = Some(cx.spawn(async move |this, cx| {
-            let result = cx
+            let (roots, directory, result) = cx
                 .background_executor()
-                .spawn(async move { data::read_status(&directory) })
+                .spawn(async move {
+                    let roots = discover.then(|| repositories::discover(&directory));
+                    let directory = roots
+                        .as_ref()
+                        .and_then(|roots| roots.first())
+                        .cloned()
+                        .unwrap_or(directory);
+                    let result = data::read_status(&directory);
+                    (roots, directory, result)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if let Some(roots) = roots {
+                    this.repositories = Some(roots);
+                }
+                this.directory = Some(directory);
                 this.loading = false;
                 match result {
                     Ok(status) => {
@@ -492,6 +551,59 @@ impl Render for CommitPanel {
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),
+            )
+            .when(
+                self.repositories
+                    .as_ref()
+                    .is_some_and(|roots| roots.len() > 1),
+                |view| {
+                    let roots = self.repositories.clone().unwrap();
+                    let selected = self.directory.clone();
+                    let panel = cx.entity().downgrade();
+                    view.child(
+                        div().px_2().pb_2().min_w_0().child(
+                            Button::new("commit-repository")
+                                .small()
+                                .w_full()
+                                .overflow_hidden()
+                                .label(
+                                    selected
+                                        .as_deref()
+                                        .map(repositories::folder_name)
+                                        .unwrap_or_default(),
+                                )
+                                .icon(IconName::ChevronDown)
+                                .accessibility_label("Commit repository")
+                                .tooltip(
+                                    selected
+                                        .as_ref()
+                                        .map(|path| path.display().to_string())
+                                        .unwrap_or_default(),
+                                )
+                                .disabled(self.busy)
+                                .dropdown_menu(move |mut menu, _, _| {
+                                    for root in &roots {
+                                        let panel = panel.clone();
+                                        let root = root.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(repositories::folder_name(&root))
+                                                .checked(selected.as_ref() == Some(&root))
+                                                .on_click(move |_, window, cx| {
+                                                    let _ = panel.update(cx, |panel, cx| {
+                                                        panel.select_repository(
+                                                            root.clone(),
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    });
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                }),
+                        ),
+                    )
+                },
             )
             .when_some(self.error.as_ref(), |view, error| {
                 view.child(

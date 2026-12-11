@@ -153,6 +153,17 @@ impl EditorArea {
         self.active.and_then(|index| self.tabs[index].path(cx))
     }
 
+    pub(crate) fn active_language_services(
+        &self,
+        cx: &App,
+    ) -> Option<crate::language_services::indicator::FileServices> {
+        let document = self.active_document()?.read(cx);
+        Some(crate::language_services::indicator::FileServices {
+            path: document.file.path.clone(),
+            services: document.service_statuses(),
+        })
+    }
+
     pub(crate) fn open_diff(
         &mut self,
         request: DiffRequested,

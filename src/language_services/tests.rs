@@ -333,3 +333,52 @@ fn service_failures_are_reported_once_across_shared_documents() {
         );
     });
 }
+
+#[gpui_kit::test]
+fn file_service_statuses_only_include_enabled_servers_attached_to_that_document(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use indicator::ServiceState;
+    let first_root = tempfile::tempdir().unwrap();
+    let second_root = tempfile::tempdir().unwrap();
+    cx.update(|cx| {
+        init(cx);
+        let mut settings = Settings::load(first_root.path().join("settings.json"));
+        settings.config.tailwind.enabled = false;
+        cx.set_global(settings);
+        let first = DocumentServices::new(&first_root.path().join("a.ts"), "", cx).unwrap();
+        let second = DocumentServices::new(&second_root.path().join("b.ts"), "", cx).unwrap();
+        assert_eq!(
+            first
+                .statuses()
+                .iter()
+                .map(|s| s.service)
+                .collect::<Vec<_>>(),
+            vec![Service::TypeScript, Service::Eslint]
+        );
+        assert!(
+            first
+                .statuses()
+                .iter()
+                .all(|s| s.root == first_root.path() && s.state == ServiceState::Starting)
+        );
+        assert!(
+            second
+                .statuses()
+                .iter()
+                .all(|s| s.root == second_root.path())
+        );
+        *smol::block_on(first.servers[0].client.lock()) = Some(Err("Failed to initialize".into()));
+        assert_eq!(
+            first.statuses()[0].state,
+            ServiceState::Failed("Failed to initialize".into())
+        );
+        assert_eq!(second.statuses()[0].state, ServiceState::Starting);
+        assert!(DocumentServices::new(&first_root.path().join("main.rs"), "", cx).is_none());
+        cx.global_mut::<Settings>().config.typescript.enabled = false;
+        cx.global_mut::<Settings>().config.eslint.enabled = false;
+        let disabled =
+            DocumentServices::new(&first_root.path().join("disabled.ts"), "", cx).unwrap();
+        assert!(disabled.statuses().is_empty());
+    });
+}

@@ -1,7 +1,8 @@
 # Crab app icon
 
-`crab.png` is the source artwork with transparent corners, generated with the
-built-in image generation tool. The red crab sits on a dark rounded square.
+`crab.png` is the source artwork, generated and edited with the built-in image
+generation tool. The red crab has a transparent background, including the spaces
+between its claws and legs; there is no background tile.
 
 Run `bash build/mac/icon.sh` on macOS to resize the source into standard and Retina
 representations and produce `target/app-icon/Crab.icns`. The macOS bundle script
@@ -11,7 +12,7 @@ The bundle declares the icon through Apple's
 [CFBundleIconFile](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html)
 key. Image conversion uses the macOS `sips` and `iconutil` tools.
 
-## Generation prompt
+## Original generation prompt
 
 Use case: logo-brand. Asset type: production macOS app icon for a code editor named
 Crab. Create one square 1024 by 1024 app icon: a bold, charming red crab centered on
@@ -27,3 +28,17 @@ itself.
 
 Generation option: transparent background enabled. The generated source is kept
 at its original resolution; packaging resizes it to the required icon sizes.
+
+## Background removal edit prompt
+
+Use case: background-extraction. Asset type: existing Crab desktop app icon,
+transparent PNG. Edit target: the provided assets/icons/crab.png. Remove only the
+entire dark charcoal rounded-square tile and its background shadows, leaving
+genuine alpha transparency everywhere outside the red crab, including gaps between
+claws and legs. Preserve the existing red crab's exact silhouette, pose, eyes,
+color, highlights, dimensional shading, centered placement, scale, and square
+canvas. Clean antialiased edges; no dark halo, no new tile, no ground shadow, no
+text, no added objects. Keep the crab artwork unchanged as closely as possible.
+
+Edit tool: built-in image generation, transparent background enabled. The selected
+output is saved as `assets/icons/crab.png`.

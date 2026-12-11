@@ -1,4 +1,5 @@
 use super::history::git;
+use crate::language_services::indicator::{self, FileServices};
 use gpui_kit::{
     component::{ActiveTheme, h_flex, label::Label},
     *,
@@ -11,6 +12,7 @@ use std::{
 pub(crate) struct BranchBar {
     label: String,
     file_path: Option<PathBuf>,
+    language_services: Option<FileServices>,
     _poll: Option<Task<()>>,
 }
 
@@ -31,12 +33,23 @@ impl BranchBar {
         Self {
             label: "No project selected".into(),
             file_path: None,
+            language_services: None,
             _poll: None,
         }
     }
     pub(crate) fn set_file_path(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.file_path != path {
             self.file_path = path;
+            cx.notify();
+        }
+    }
+    pub(crate) fn set_language_services(
+        &mut self,
+        services: Option<FileServices>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.language_services != services {
+            self.language_services = services;
             cx.notify();
         }
     }
@@ -100,6 +113,7 @@ impl Render for BranchBar {
                 .min_w_0()
                 .truncate(),
             )
+            .children(self.language_services.as_ref().map(indicator::badge))
     }
 }
 

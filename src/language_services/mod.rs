@@ -12,6 +12,7 @@ use std::{
 };
 mod client;
 mod imports;
+pub(crate) mod indicator;
 mod providers;
 pub(crate) use providers::Provider;
 pub(crate) use providers::editor_range;
@@ -73,10 +74,20 @@ impl Server {
         })
     }
     fn status(&self) -> String {
+        match self.state() {
+            indicator::ServiceState::Running => "Ready".into(),
+            indicator::ServiceState::Starting => "Starting…".into(),
+            indicator::ServiceState::Failed(error) => error,
+        }
+    }
+    fn state(&self) -> indicator::ServiceState {
+        use indicator::ServiceState;
         match self.client.try_lock().as_deref().and_then(Option::as_ref) {
-            Some(Ok(client)) => client.error().unwrap_or_else(|| "Ready".into()),
-            Some(Err(error)) => error.clone(),
-            None => "Starting…".into(),
+            Some(Ok(client)) => client
+                .error()
+                .map_or(ServiceState::Running, ServiceState::Failed),
+            Some(Err(error)) => ServiceState::Failed(error.clone()),
+            None => ServiceState::Starting,
         }
     }
 }
@@ -95,6 +106,17 @@ pub(crate) struct DocumentServices {
     sent: smol::lock::Mutex<HashMap<Service, (i32, u64)>>,
 }
 impl DocumentServices {
+    pub(crate) fn statuses(&self) -> Vec<indicator::ServiceStatus> {
+        self.servers
+            .iter()
+            .map(|server| indicator::ServiceStatus {
+                service: server.service,
+                root: server.root.clone(),
+                state: server.state(),
+            })
+            .collect()
+    }
+
     pub fn new(path: &Path, text: &str, cx: &mut App) -> Option<Arc<Self>> {
         let language = language_id(path)?;
         let config = cx.try_global::<Settings>()?.config.clone();
