@@ -13,7 +13,7 @@ use std::{
 #[gpui_kit::test]
 fn open_directory_lists_entries_and_preserves_project_on_cancel_or_error(cx: &mut TestAppContext) {
     let directory = std::env::temp_dir().join(format!(
-        "tiny-editor-test-{}-{}",
+        "crab-test-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

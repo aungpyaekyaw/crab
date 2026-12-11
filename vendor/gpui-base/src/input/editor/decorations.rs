@@ -1,7 +1,7 @@
 use crate::input::{EditorMode, InputModeKind, TextareaExtras};
 use std::{collections::BTreeMap, ops::Range};
 
-use gpui::{App, Context, HighlightStyle, Hsla, Pixels, WeakEntity};
+use gpui::{App, Bounds, Context, HighlightStyle, Hsla, Pixels, WeakEntity};
 use ropey::Rope;
 use sum_tree::Bias;
 
@@ -905,6 +905,13 @@ impl<M: InputModeKind<Extras = TextareaExtras>> InputBaseState<M> {
 }
 
 impl InputBaseState<EditorMode> {
+    /// Visible gutter mark ranges and clipped window bounds from the latest
+    /// prepaint. Hosts can attach hover targets without estimating line, fold,
+    /// wrap, or scroll geometry. Read during prepaint after the editor.
+    pub fn gutter_decoration_bounds(&self) -> Vec<(Range<usize>, Bounds<Pixels>)> {
+        self.gutter_decoration_bounds.borrow().clone()
+    }
+
     /// Create an independently owned collection of geometric range decorations.
     ///
     /// Ranges use UTF-8 byte offsets and the same tracking as text decorations:

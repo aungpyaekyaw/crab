@@ -35,7 +35,7 @@ impl Session {
         let mut command = shell_command()
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
-            .env("TERM_PROGRAM", "tiny-editor");
+            .env("TERM_PROGRAM", "Crab");
         if let Some(directory) = directory {
             command = command.cwd(directory);
         }

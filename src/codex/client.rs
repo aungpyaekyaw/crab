@@ -149,7 +149,7 @@ impl Client {
             }
         })
         .detach();
-        client.request("initialize", json!({"clientInfo":{"name":"tiny_editor","title":"Tiny Editor","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}})).await?;
+        client.request("initialize", json!({"clientInfo":{"name":"crab","title":"Crab","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}})).await?;
         client
             .send(json!({"method":"initialized","params":{}}))
             .await?;
@@ -193,7 +193,7 @@ impl Client {
         self.send(json!({"id":id,"result":result})).await
     }
     pub async fn unsupported(&self, id: Value) -> Result<()> {
-        self.send(json!({"id":id,"error":{"code":-32601,"message":"This Tiny Editor client does not support this request"}})).await
+        self.send(json!({"id":id,"error":{"code":-32601,"message":"This Crab client does not support this request"}})).await
     }
     pub fn error(&self) -> Option<String> {
         self.0.error.lock().unwrap().clone()

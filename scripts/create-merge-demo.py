@@ -7,7 +7,7 @@ import sys
 
 repo = Path(sys.argv[1] if len(sys.argv) > 1 else "target/merge-conflict-demo").resolve()
 repo.mkdir(parents=True, exist_ok=False)  # Never replace an existing repository.
-env = {**os.environ, "GIT_AUTHOR_NAME": "Tiny Editor Demo", "GIT_COMMITTER_NAME": "Tiny Editor Demo",
+env = {**os.environ, "GIT_AUTHOR_NAME": "Crab Demo", "GIT_COMMITTER_NAME": "Crab Demo",
        "GIT_AUTHOR_EMAIL": "demo@example.test", "GIT_COMMITTER_EMAIL": "demo@example.test"}
 
 
@@ -20,10 +20,10 @@ def write(name, text):
 
 
 git("init", "--initial-branch=main", "--template=")
-for key, value in [("user.name", "Tiny Editor Demo"), ("user.email", "demo@example.test"),
+for key, value in [("user.name", "Crab Demo"), ("user.email", "demo@example.test"),
                    ("commit.gpgsign", "false"), ("core.hooksPath", "")]:
     git("config", key, value)
-write("greeting.rs", 'fn main() {\n    println!("Welcome to Tiny Editor");\n}\n')
+write("greeting.rs", 'fn main() {\n    println!("Welcome to Crab");\n}\n')
 write("settings.toml", '[editor]\ntheme = "default"\nfont_size = 14\n')
 git("add", ".")
 git("commit", "-m", "Shared starting point")
@@ -42,4 +42,4 @@ git("commit", "-am", "Main greeting and green theme")
 assert git("rev-parse", "feat/feat-1") == git("rev-parse", "feat/feat-2") == incoming
 assert not git("status", "--porcelain")
 assert git("branch", "--show-current") == "main"
-print(f"Created {repo}\nOpen it in Tiny Editor, select Git Log, then right-click the Feature commit.\nBoth branch submenus can merge into main and produce conflicts in greeting.rs and settings.toml.")
+print(f"Created {repo}\nOpen it in Crab, select Git Log, then right-click the Feature commit.\nBoth branch submenus can merge into main and produce conflicts in greeting.rs and settings.toml.")

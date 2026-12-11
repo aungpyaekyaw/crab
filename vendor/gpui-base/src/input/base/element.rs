@@ -2191,6 +2191,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         cx: &App,
     ) -> Vec<PaintQuad> {
         let state = self.state.read(cx);
+        state.gutter_decoration_bounds.borrow_mut().clear();
         let Some(width) = state.extras.gutter_decorations_width() else {
             return Vec::new();
         };
@@ -2249,6 +2250,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         )
                         .corner_radii(width.half()),
                     ),
+                }
+                for mark in &marks {
+                    let clipped = mark.bounds.intersect(viewport);
+                    if !clipped.is_empty() {
+                        state
+                            .gutter_decoration_bounds
+                            .borrow_mut()
+                            .push((decoration.range().clone(), clipped));
+                    }
                 }
                 marks
             })

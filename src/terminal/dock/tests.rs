@@ -19,9 +19,7 @@ fn text(session: &Entity<Session>, cx: &mut VisualTestContext) -> String {
 }
 
 #[gpui_kit::test]
-fn header_tabs_fit_between_the_label_and_add_button_with_full_width_content(
-    cx: &mut TestAppContext,
-) {
+fn header_tabs_fit_before_the_add_button_with_full_width_content(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let mut dock = None;
     let handle = cx.add_window(|window, cx| {
@@ -48,10 +46,10 @@ fn header_tabs_fit_between_the_label_and_add_button_with_full_width_content(
             dock.update(cx, |dock, cx| dock.select(5, window, cx));
             window.render_frame(cx);
             let header = window.find("terminal-header").bounds();
-            let heading = window.find("terminal-heading").bounds();
             let tabs = dock.read(cx).tab_scroll.bounds();
             let add = window.find("new-terminal").bounds();
-            assert!(heading.right() <= tabs.left());
+            assert!(window.try_find("terminal-heading").is_none());
+            assert!(header.left() <= tabs.left());
             assert!(tabs.right() <= add.left());
             assert!(add.right() <= header.right());
             let tab = window.find_by_label("Terminal 6").bounds();
@@ -64,7 +62,7 @@ fn header_tabs_fit_between_the_label_and_add_button_with_full_width_content(
                 "add button must follow the last tab"
             );
             assert!(close.left() >= tab.left() && close.right() <= tab.right());
-            for bounds in [heading, tab, close, add] {
+            for bounds in [tab, close, add] {
                 assert!(bounds.top() >= header.top());
                 assert!(bounds.bottom() <= header.bottom());
             }

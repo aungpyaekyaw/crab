@@ -2,7 +2,7 @@ use super::{Conflict, GitAction, Operation, Progress, Session};
 use crate::git::RepositoryChanged;
 use gpui_kit::{
     component::{
-        ActiveTheme, Disableable, Sizable, WindowExt,
+        ActiveTheme, Disableable, IconName, Sizable, WindowExt,
         button::{Button, ButtonVariants},
         h_flex,
         input::{Editor, EditorState, InputEvent, Position},
@@ -598,14 +598,18 @@ impl Render for MergeDialog {
                         .child(
                             Button::new("close-merge")
                                 .small()
-                                .label("Close")
+                                .icon(IconName::Close)
+                                .accessibility_label("Close")
+                                .tooltip("Close")
                                 .disabled(self.busy)
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             Button::new("refresh-conflicts")
                                 .small()
-                                .label("Refresh")
+                                .icon(IconName::RefreshCw)
+                                .accessibility_label("Refresh")
+                                .tooltip("Refresh")
                                 .disabled(self.busy)
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.refresh(window, cx)),

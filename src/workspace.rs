@@ -23,8 +23,8 @@ use crate::{
     },
     menu::{
         FindInFile, FormatDocument, NewWindow, OpenDirectory, Quit, ReplaceInFile, SaveFile,
-        SearchProject, ShowClaude, ShowCodex, ShowCommitPanel, ShowEditorLog, ShowGitLog,
-        ShowSettings,
+        SearchProject, ShowAbout, ShowClaude, ShowCodex, ShowCommitPanel, ShowEditorLog,
+        ShowGitLog, ShowSettings,
     },
     project::{
         DirectoryOpened, FileSelected, ProjectOperationFinished, ProjectOperationRequested,
@@ -506,6 +506,9 @@ impl Render for Workspace {
                 }
                 cx.notify();
             }))
+            .on_action(
+                cx.listener(|_, _: &ShowAbout, window, cx| crate::menu::show_about(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
                 crate::settings::open(this.project_root.clone(), window, cx)
             }))

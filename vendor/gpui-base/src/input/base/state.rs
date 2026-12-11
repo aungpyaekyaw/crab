@@ -572,6 +572,8 @@ pub struct InputBaseState<M: InputModeKind> {
     /// The size of the scrollable content.
     pub(crate) scroll_size: gpui::Size<Pixels>,
     pub(super) editor_scrollbar_snapshot: Cell<Option<EditorScrollbarSnapshot>>,
+    /// Visible gutter marks from the latest prepaint, in window coordinates.
+    pub(super) gutter_decoration_bounds: std::cell::RefCell<Vec<(Range<usize>, Bounds<Pixels>)>>,
     /// Overview ruler marks in display rows, kept between frames.
     pub(super) overview_ruler_rows: std::cell::RefCell<OverviewRulerRows>,
     pub(super) scrollbar_placement: ScrollbarPlacement,
@@ -1117,6 +1119,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             last_synced_handle_y: Cell::new(px(0.)),
             scroll_height_f64: 0.0,
             editor_scrollbar_snapshot: Cell::new(None),
+            gutter_decoration_bounds: Default::default(),
             overview_ruler_rows: Default::default(),
             scrollbar_placement: ScrollbarPlacement::default(),
             gutter_side: Side::Left,

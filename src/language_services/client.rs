@@ -110,7 +110,7 @@ impl Client {
         .detach();
         let capabilities = client.request("initialize", json!({
             "processId": std::process::id(), "rootUri": root_uri,
-            "clientInfo": {"name":"Tiny Editor", "version":env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name":"Crab", "version":env!("CARGO_PKG_VERSION")},
             "workspaceFolders":[{"uri":root_uri,"name":root.file_name().unwrap_or_default().to_string_lossy()}],
             "capabilities": {
                 "general":{"positionEncodings":["utf-16"]},

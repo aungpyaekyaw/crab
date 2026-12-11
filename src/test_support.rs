@@ -11,7 +11,7 @@ pub(crate) struct TestDirectory(pub(crate) PathBuf);
 impl TestDirectory {
     pub(crate) fn new() -> Self {
         let directory = std::env::temp_dir().join(format!(
-            "tiny-editor-files-{}-{}",
+            "crab-files-{}-{}",
             std::process::id(),
             NEXT_TEST.fetch_add(1, Ordering::Relaxed),
         ));

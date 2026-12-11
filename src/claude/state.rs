@@ -263,9 +263,9 @@ fn summary(tool: &str, input: &Value) -> Option<String> {
 fn api_error(code: &str) -> String {
     match code {
         "authentication_failed" => "Claude Code could not authenticate. The panel runs `claude` with \
-            Tiny Editor's environment, so it uses the same credentials as your shell: for Amazon \
+            Crab's environment, so it uses the same credentials as your shell: for Amazon \
             Bedrock, AWS_BEARER_TOKEN_BEDROCK or your AWS profile; otherwise `claude auth login`. \
-            Check that `claude -p hello` works in a terminal, then restart Tiny Editor from that \
+            Check that `claude -p hello` works in a terminal, then restart Crab from that \
             shell and reconnect."
             .into(),
         "billing_error" => {
@@ -323,7 +323,7 @@ impl Approval {
         if accept {
             json!({"behavior":"allow","updatedInput":self.input})
         } else {
-            json!({"behavior":"deny","message":"The user denied this request in Tiny Editor."})
+            json!({"behavior":"deny","message":"The user denied this request in Crab."})
         }
     }
     pub fn title(&self) -> String {

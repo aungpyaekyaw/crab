@@ -1,4 +1,4 @@
-# Tiny Editor
+# Crab
 
 A Rust desktop code editor built with [GPUI Kit](https://gpui-kit.com/).
 It includes tabbed and split editing, project-wide search, an integrated terminal,
@@ -43,12 +43,19 @@ For an unresolved symbol already in the file, place the caret on it and press
 **Option+Enter** on macOS / **Alt+Enter** elsewhere to choose an import.
 Both use the project's TypeScript language service and support Undo.
 
+Hover a green/red gutter marker to preview the previous text for that change.
+The read-only preview compares against Git HEAD, or saved text for non-Git files.
+
 To build and open a macOS app bundle:
 
 ```sh
 ./build/mac/bundle.sh
-open "target/release/Tiny Editor.app"
+open "target/release/Crab.app"
 ```
+
+The bundle includes the red crab app icon and uses the version in `Cargo.toml`.
+The source artwork and generation prompt are in [assets/icons](assets/icons/README.md).
+Existing settings and recent projects remain in the original `tiny-editor` config directory.
 
 ## Project structure
 
@@ -68,7 +75,7 @@ src/
 ├── settings.rs, settings/ # Configuration and settings dialog
 ├── recent_projects.rs   # Persistent recent-project history
 └── editor_log.rs        # Editor and language-service errors
-assets/                  # Bundled fonts and licenses
+assets/                  # App icon, bundled fonts, and licenses
 build/mac/               # macOS app packaging
 scripts/                 # Development helpers
 vendor/gpui-terminal/    # Vendored terminal implementation

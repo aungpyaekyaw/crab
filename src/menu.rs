@@ -4,10 +4,13 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     menu::DropdownMenu,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    component::{WindowExt, label::Label, v_flex},
+    *,
+};
 
 actions!(
-    tiny_editor,
+    crab,
     [
         OpenDirectory,
         NewWindow,
@@ -17,6 +20,7 @@ actions!(
         ShowEditorLog,
         ShowCommitPanel,
         ShowSettings,
+        ShowAbout,
         ShowCodex,
         ShowClaude,
         FormatDocument,
@@ -140,10 +144,11 @@ pub(crate) fn init(cx: &mut App) {
         ),
     ]);
     cx.set_menus([
-        Menu::new("Tiny Editor").items([
+        Menu::new("Crab").items([
             MenuItem::action("Settings…", ShowSettings),
+            MenuItem::action("About Crab", ShowAbout),
             MenuItem::separator(),
-            MenuItem::action("Quit Tiny Editor", Quit),
+            MenuItem::action("Quit Crab", Quit),
         ]),
         Menu::new("File").items([
             MenuItem::action("New Window", NewWindow),
@@ -178,9 +183,10 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
         .child(
             Button::new("app-menu")
                 .ghost()
-                .label("Tiny Editor")
+                .label("Crab")
                 .dropdown_menu(|menu, _, _| {
                     menu.menu("Settings…", Box::new(ShowSettings))
+                        .menu("About Crab", Box::new(ShowAbout))
                         .menu("Quit", Box::new(Quit))
                 }),
         )
@@ -217,4 +223,24 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
                         .menu("Claude", Box::new(ShowClaude))
                 }),
         )
+}
+
+pub(crate) fn show_about(window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, |dialog, window, _| {
+        dialog
+            .title("About Crab")
+            .width((window.viewport_size().width - px(32.)).min(px(360.)))
+            .child(
+                v_flex()
+                    .id("about-content")
+                    .test_support()
+                    .gap_2()
+                    .p_2()
+                    .child(Label::new("Crab").id("about-app-name").text_xl())
+                    .child(
+                        Label::new(concat!("Version ", env!("CARGO_PKG_VERSION")))
+                            .id("about-version"),
+                    ),
+            )
+    });
 }

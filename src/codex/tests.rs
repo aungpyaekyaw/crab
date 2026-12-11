@@ -2,6 +2,9 @@ use super::{Approval, Client, CodexConfig, CodexPanel, Conversation, state, thre
 use gpui_kit::{AppContext, TestAppContext, px, size};
 use serde_json::json;
 
+#[path = "question_tests.rs"]
+mod question_tests;
+
 #[gpui_kit::test]
 fn send_and_stop_stay_inside_a_small_panel(cx: &mut TestAppContext) {
     use gpui_kit::{base::Root, test::TestWindowExt};
@@ -429,7 +432,7 @@ fn real_app_server_turn() {
         options["ephemeral"] = true.into();
         let thread = client.request("thread/start", options).await.unwrap();
         let id = thread["thread"]["id"].as_str().unwrap();
-        client.request("turn/start",json!({"threadId":id,"input":[{"type":"text","text":"Reply with exactly: Tiny Editor connected. Do not use any tools."}]})).await.unwrap();
+        client.request("turn/start",json!({"threadId":id,"input":[{"type":"text","text":"Reply with exactly: Crab connected. Do not use any tools."}]})).await.unwrap();
         let outcome = async {
             let mut text = String::new();
             loop {
@@ -447,7 +450,7 @@ fn real_app_server_turn() {
                     break;
                 }
             }
-            assert!(text.contains("Tiny Editor connected"), "{text}");
+            assert!(text.contains("Crab connected"), "{text}");
         };
         use smol::future::FutureExt;
         outcome

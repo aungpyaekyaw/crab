@@ -252,6 +252,7 @@ impl Settings {
     }
 }
 pub(crate) fn init(cx: &mut App) {
+    // Keep the existing storage location so the Crab rename preserves user settings.
     if let Some(root) = dirs::config_dir() {
         cx.set_global(Settings::load(root.join("tiny-editor/settings.json")));
     }

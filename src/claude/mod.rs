@@ -501,7 +501,7 @@ impl ClaudePanel {
                 .collect();
             state::answer(&question.input, &answers)
         } else {
-            json!({"behavior":"deny","message":"The user declined to answer in Tiny Editor."})
+            json!({"behavior":"deny","message":"The user declined to answer in Crab."})
         };
         self.reply(question.id, Some(response), String::new(), cx);
         cx.notify();

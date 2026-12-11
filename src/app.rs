@@ -24,6 +24,7 @@ pub(crate) fn run() {
             Theme::change(ThemeMode::Dark, None, cx);
             crate::editor::init(cx);
             crate::settings::init(cx);
+            // Share the pre-rename storage location with settings.
             if let Some(root) = dirs::config_dir() {
                 cx.set_global(crate::recent_projects::RecentProjects::load(
                     root.join("tiny-editor/recent-projects.json"),
@@ -43,11 +44,11 @@ pub(crate) fn run() {
             };
 
             let opening = open_window(options, cx, |window, cx| {
-                window.set_window_title("Tiny Editor");
+                window.set_window_title("Crab");
                 cx.new(|cx| Workspace::new(window, cx))
             });
             cx.spawn(async move |_| {
-                opening.await.expect("failed to open Tiny Editor window");
+                opening.await.expect("failed to open Crab window");
             })
             .detach();
             cx.activate(true);

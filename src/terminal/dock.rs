@@ -133,12 +133,6 @@ impl Render for TerminalDock {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        Label::new("Terminal")
-                            .id("terminal-heading")
-                            .text_sm()
-                            .flex_shrink_0(),
-                    )
-                    .child(
                         div().min_w_0().child(
                             TabBar::new("terminal-tabs")
                                 .small()

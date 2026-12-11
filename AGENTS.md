@@ -7,6 +7,10 @@ Consult the source and Git history when these notes differ from the implementati
 
 ## Recent progress
 
+- Refresh, Close, Settings, Hide, Stop, and Send controls use icon buttons with
+  hover labels and accessibility names. The application menu has About Tiny
+  Editor directly below Settings, showing the app name and Cargo package version.
+
 - JavaScript/TypeScript completions resolve the selected item and apply its
   symbol replacement and import edits together, with one Undo and correct caret
   placement. Module descriptions distinguish same-named exports. Option/Alt+Enter
@@ -27,6 +31,9 @@ Consult the source and Git history when these notes differ from the implementati
   marks for removed lines, including unsaved changes against Git HEAD. Markers
   update on edits/undo; the Git baseline refreshes on open, focus, save, and
   workspace reload. Non-Git and ignored files compare against their saved text.
+  Hover a marker to see the previous changed/deleted block in a read-only,
+  scrollable code preview. Added lines explain that there is no previous text.
+  The preview identifies Git HEAD or saved text as its baseline.
 
 - Project folder context menus offer New File…, Paste, Delete, and Reveal in
   Finder (Explorer on Windows). File menus offer Delete and Reveal. The project
@@ -48,7 +55,7 @@ Consult the source and Git history when these notes differ from the implementati
 
 ---
 
-# Tiny Editor
+# Crab
 
 A Rust desktop editor built with [GPUI Kit](https://gpui-kit.com/).
 The welcome screen offers **Open Project…** and your 20 most recently opened
@@ -157,7 +164,7 @@ To build first and run the debug binary separately:
 
 ```sh
 cargo build
-./target/debug/tiny-editor
+./target/debug/crab
 ```
 
 **Release build** — optimized for everyday use:
@@ -170,16 +177,16 @@ To build first and run the release binary separately:
 
 ```sh
 cargo build --release
-./target/release/tiny-editor
+./target/release/crab
 ```
 
 `cargo run` builds the selected profile before launching it. Running a binary
 directly uses the existing build; rebuild after changing the source. On Windows,
-the binaries are `target\debug\tiny-editor.exe` and `target\release\tiny-editor.exe`.
+the binaries are `target\debug\crab.exe` and `target\release\crab.exe`.
 
 ### Generate a macOS release app
 
-`cargo build --release` produces an executable. To package it as **Tiny Editor.app**,
+`cargo build --release` produces an executable. To package it as **Crab.app**,
 run the following from the repository root on your Mac:
 
 ```sh
@@ -189,16 +196,17 @@ run the following from the repository root on your Mac:
 Open the generated app:
 
 ```sh
-open "target/release/Tiny Editor.app"
+open "target/release/Crab.app"
 ```
 
 You can also double-click it in Finder or copy it to `/Applications`. Rerun
 `./build/mac/bundle.sh` after source changes to update the executable inside the app.
-Keep the plist version fields in `build/mac/bundle.sh` in sync with your releases.
+The bundle version is read from `Cargo.toml` automatically.
 
 This creates a bundle for your build machine's architecture with an ad hoc signature
 for local use. This recipe does not include Developer ID signing or notarization
-for distribution. The app uses the default macOS icon until a custom icon is added.
+for distribution. The red crab icon comes from `assets/icons/crab.png`;
+`build/mac/icon.sh` generates all standard and Retina sizes and packages `Crab.icns`.
 
 ### Open a project
 
@@ -232,13 +240,13 @@ On macOS, File is in the system menu bar.
 **File → New Window** (Cmd+Shift+N on macOS, Ctrl+Shift+N elsewhere) starts an
 independent application instance. Each instance has its own project, tabs, terminals,
 and Codex connection; closing one leaves the others running. On macOS, you can also
-launch another copy with `open -n "target/release/Tiny Editor.app"`. Settings are shared
+launch another copy with `open -n "target/release/Crab.app"`. Settings are shared
 on disk; stale settings saves and conflicting file edits are rejected instead of
 silently overwriting another instance's changes.
 
 The bottom dock starts its first interactive login shell after you open a project
 directory. Before then, no shell runs and **+** is disabled. Click **+** to add a terminal;
-each session appears as a header tab between **Terminal** and **+**, with its own
+each session appears as a header tab before **+**, with its own
 close button. Tabs scroll horizontally when needed and keep their shell and
 output when you switch sessions. Drag the divider above the dock to resize it. Terminals
 support ANSI colors, scrollback, text selection, copy/paste, Tab completion,
@@ -294,7 +302,7 @@ This matches the syntax palette; project-aware semantic coloring is not implemen
 
 ### Language services and settings
 
-Open **Tiny Editor → Settings…** (Cmd+, on macOS, Ctrl+, elsewhere).
+Open **Crab → Settings…** (Cmd+, on macOS, Ctrl+, elsewhere).
 The sidebar's **Language Services** chevron expands **Prettier**, **TypeScript**,
 **ESLint**, and **Tailwind CSS**. Each page has an enable switch and an optional
 executable path; the Node.js executable is shared. Every path input has a dropdown
@@ -327,7 +335,7 @@ npm install --save-dev typescript typescript-language-server prettier eslint vsc
 Use your project's existing TypeScript, ESLint, and Tailwind versions and configuration.
 Tailwind also needs the project's `tailwindcss` package and its CSS entry point/config;
 ESLint needs an `eslint.config.*` file (and the appropriate TypeScript parser/plugin
-to lint TS/TSX). Tiny Editor looks in the nearest project's and its ancestors'
+to lint TS/TSX). Crab looks in the nearest project's and its ancestors'
 `node_modules`, then PATH; it never downloads tools automatically. TypeScript 7+
 uses its native LSP server; older TypeScript uses `typescript-language-server`.
 Prettier uses its CLI because it is a formatter, not an LSP server.
@@ -346,7 +354,8 @@ Tools and project configurations execute locally, so open projects you trust.
 
 Settings are stored in the OS config directory: `~/Library/Application Support/tiny-editor/settings.json`
 on macOS, `$XDG_CONFIG_HOME/tiny-editor/settings.json` (normally `~/.config`) on Linux,
-and `%APPDATA%\tiny-editor\settings.json` on Windows. Malformed or externally changed
+and `%APPDATA%\tiny-editor\settings.json` on Windows. The legacy directory name is
+preserved so the Crab rename keeps existing settings and recent projects. Malformed or externally changed
 settings files are preserved and reported instead of overwritten.
 This first integration does not include rename, go-to-definition, or ESLint quick fixes.
 
@@ -364,11 +373,16 @@ read-only workspace mode. If a GUI launch cannot find `codex`, enter its absolut
 executable path. The integration was tested with Codex CLI **0.174.0**; install a
 recent CLI with the [official setup instructions](https://developers.openai.com/codex/cli).
 For npm/nvm installations, use the `bin/codex` path returned by `command -v codex`.
-Tiny Editor includes that directory in the child process's PATH so the launcher
+Crab includes that directory in the child process's PATH so the launcher
 can find its Node.js runtime when opened from Finder. Startup failures include
 the process exit status and the last 8 KB of stderr in the sidebar.
 
 Send a task to stream replies, command output, and file changes in the sidebar.
+When Codex requests user input, a dedicated form replaces the transcript and
+composer until answered. Select an option or enter a custom answer when offered,
+then choose **Submit answers**. Every question must be answered; long forms scroll
+while Submit stays visible. Multiple requests queue, and resolved or interrupted
+requests are dismissed automatically. Secret answers use masked inputs.
 Replies render as selectable Markdown, and new or resumed chats request low
 response verbosity. Progress, plans, commands, and file changes appear as compact
 rows; expand a row to inspect its output. Approvals and errors remain visible.
@@ -396,7 +410,7 @@ The sidebar retains the latest 500 items, clips very large outputs, and
 loads up to 50 recent turns when resuming paginated history. It lists the latest
 100 project conversations before filtering for this editor. MCP elicitation forms
 are declined with an explanation; cloud tasks and image attachments are not included.
-Codex manages credentials; Tiny Editor does not copy or store authentication tokens.
+Codex manages credentials; Crab does not copy or store authentication tokens.
 
 Protocol reference: [Codex App Server](https://developers.openai.com/codex/app-server).
 
@@ -409,13 +423,13 @@ Claude Agent SDKs use. Select the **Claude** tab to switch from Codex; only one 
 can work at a time. **Settings → Claude** configures the executable, default model, and read-only
 mode. If a GUI launch cannot find `claude`, enter its absolute path (`command -v claude`).
 By default the panel uses the Anthropic account Claude Code is signed in to (Claude
-subscription or Console), even if the shell that started Tiny Editor exports Amazon Bedrock,
+subscription or Console), even if the shell that started Crab exports Amazon Bedrock,
 Google Vertex AI, or Microsoft Foundry settings: it removes variables such as
 `CLAUDE_CODE_USE_BEDROCK`, `AWS_BEARER_TOKEN_BEDROCK`, and `ANTHROPIC_MODEL` from the CLI's
 environment. Turn on **Use Bedrock / Vertex / Foundry from the environment** in Settings → Claude
 to pass them through instead. **Connect** checks `claude auth status` first; if the CLI is not
 signed in, **Sign in** runs `claude auth login`, which opens the browser, and connects when it
-finishes. Claude Code stores the credentials; Tiny Editor does not copy or store tokens.
+finishes. Claude Code stores the credentials; Crab does not copy or store tokens.
 The CLI retries failed requests for a while without reporting them, so after 20 seconds without
 output the status line says so; authentication, billing, and rate-limit failures are explained
 in the panel.
@@ -486,7 +500,7 @@ from UI code. Tests live alongside their modules; temporary-file fixtures are in
 ## Check
 
 ```sh
-cargo fmt -p tiny-editor --check
+cargo fmt -p crab --check
 cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 ```
@@ -509,7 +523,7 @@ against real npm tools in an isolated, disposable demo directory:
 
 ```sh
 npm install --prefix target/lsp-demo --no-audit --no-fund typescript typescript-language-server @tailwindcss/language-server tailwindcss prettier eslint@9 vscode-langservers-extracted
-cargo test -p tiny-editor language_services::tests::real_ -- --ignored
+cargo test -p crab language_services::tests::real_ -- --ignored
 ```
 
 These tests write sample files/configurations only under `target/lsp-demo` and check
@@ -523,7 +537,7 @@ peer uses Python 3 on Unix. An optional live smoke test requires an installed,
 signed-in CLI and sends one minimal read-only prompt from a temporary directory:
 
 ```sh
-cargo test -p tiny-editor codex::tests::real_app_server_turn -- --ignored
+cargo test -p crab codex::tests::real_app_server_turn -- --ignored
 ```
 
 Claude tests cover the CLI arguments, JSONL framing, process exit, streamed replies and tool
@@ -532,5 +546,5 @@ layout, using a deterministic Python 3 stand-in for the CLI. An optional live sm
 an installed, signed-in Claude Code CLI and sends one minimal prompt from a temporary directory:
 
 ```sh
-cargo test -p tiny-editor claude::tests::real_cli_turn -- --ignored
+cargo test -p crab claude::tests::real_cli_turn -- --ignored
 ```

@@ -2,7 +2,7 @@ use super::{DiffRequested, Group, data};
 use gpui_kit::component::Disableable;
 use gpui_kit::{
     component::{
-        ActiveTheme, Sizable,
+        ActiveTheme, IconName, Sizable,
         button::{Button, ButtonVariants},
         diff::{Diff, DiffFile, DiffMode, DiffState},
         h_flex,
@@ -154,7 +154,9 @@ impl Render for ChangeView {
                         Button::new("refresh-diff")
                             .ghost()
                             .small()
-                            .label("Refresh")
+                            .icon(IconName::RefreshCw)
+                            .accessibility_label("Refresh")
+                            .tooltip("Refresh")
                             .disabled(self.request.is_none())
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     )
@@ -162,7 +164,9 @@ impl Render for ChangeView {
                         Button::new("close-diff")
                             .ghost()
                             .small()
-                            .label("Close")
+                            .icon(IconName::Close)
+                            .accessibility_label("Close")
+                            .tooltip("Close")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseDiff))),
                     ),
             )

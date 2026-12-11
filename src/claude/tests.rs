@@ -465,7 +465,7 @@ fn real_cli_turn() {
         assert!(init["models"].as_array().is_some(), "{init}");
         client
             .send_user(
-                "Reply with exactly: Tiny Editor connected. Do not use any tools.".into(),
+                "Reply with exactly: Crab connected. Do not use any tools.".into(),
                 None,
             )
             .await
@@ -490,10 +490,7 @@ fn real_cli_turn() {
             }
             assert!(state.error.is_none(), "{:?}", state.error);
             assert!(
-                state
-                    .rows
-                    .iter()
-                    .any(|r| r.text.contains("Tiny Editor connected")),
+                state.rows.iter().any(|r| r.text.contains("Crab connected")),
                 "{:?}",
                 state.rows
             );

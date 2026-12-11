@@ -43,7 +43,7 @@ impl TextFile {
         }
 
         let temporary = self.path.with_file_name(format!(
-            ".tiny-editor-{}-{}.tmp",
+            ".crab-{}-{}.tmp",
             std::process::id(),
             NEXT_SAVE.fetch_add(1, Ordering::Relaxed),
         ));

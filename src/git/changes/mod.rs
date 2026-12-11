@@ -1,6 +1,6 @@
 use gpui_kit::{
     component::{
-        ActiveTheme, Disableable, Sizable, WindowExt,
+        ActiveTheme, Disableable, IconName, Sizable, WindowExt,
         button::{Button, ButtonVariants},
         checkbox::Checkbox,
         dialog::DialogButtonProps,
@@ -486,7 +486,9 @@ impl Render for CommitPanel {
                         Button::new("refresh-changes")
                             .ghost()
                             .xsmall()
-                            .label("Refresh")
+                            .icon(IconName::RefreshCw)
+                            .accessibility_label("Refresh")
+                            .tooltip("Refresh")
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),

@@ -232,10 +232,7 @@ impl Client {
     }
     async fn request_with_timeout(&self, request: Value, timeout: Duration) -> Result<Value> {
         let subtype = request["subtype"].as_str().unwrap_or("request").to_owned();
-        let id = format!(
-            "tiny_editor_{}",
-            self.0.next_id.fetch_add(1, Ordering::Relaxed)
-        );
+        let id = format!("crab_{}", self.0.next_id.fetch_add(1, Ordering::Relaxed));
         let (sender, receiver) = smol::channel::bounded(1);
         self.0.pending.lock().unwrap().insert(id.clone(), sender);
         struct Pending<'a>(&'a Client, String);
@@ -270,7 +267,7 @@ impl Client {
             .await
     }
     pub async fn unsupported(&self, request_id: String, subtype: &str) -> Result<()> {
-        self.send(json!({"type":"control_response","response":{"subtype":"error","request_id":request_id,"error":format!("Tiny Editor does not support {subtype} requests")}}))
+        self.send(json!({"type":"control_response","response":{"subtype":"error","request_id":request_id,"error":format!("Crab does not support {subtype} requests")}}))
             .await
     }
     pub fn error(&self) -> Option<String> {

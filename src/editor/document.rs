@@ -24,6 +24,9 @@ pub(super) struct Document {
     pub(super) diagnostic_markers: OverviewRulerDecorationCollection,
     pub(super) change_markers: GutterDecorationCollection,
     pub(super) change_base: Option<String>,
+    pub(super) change_previews:
+        std::collections::HashMap<std::ops::Range<usize>, Rc<super::changes::ChangePreview>>,
+    pub(super) change_preview_revision: usize,
     pub(super) _change_base_task: Option<Task<()>>,
     _subscription: Subscription,
     _settings: Subscription,
@@ -86,6 +89,8 @@ impl Document {
             diagnostic_markers,
             change_markers,
             change_base: None,
+            change_previews: Default::default(),
+            change_preview_revision: 0,
             _change_base_task: None,
             _subscription: subscription,
             _settings: settings,
@@ -263,5 +268,6 @@ impl Render for Document {
                     .min_h_0(),
             )
             .child(super::diagnostics::empty_squiggles(self.input.clone()))
+            .child(super::changes::hover_targets(self))
     }
 }

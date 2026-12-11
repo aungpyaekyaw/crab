@@ -40,7 +40,7 @@ impl Workspace {
                             .child(
                                 v_flex()
                                     .gap_1()
-                                    .child(Label::new("Tiny Editor").text_3xl())
+                                    .child(Label::new("Crab").text_3xl())
                                     .child(
                                         Label::new("Open a project to get started.")
                                             .text_color(cx.theme().muted_foreground),

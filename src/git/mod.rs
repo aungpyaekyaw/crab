@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     component::{
-        ActiveTheme, Sizable,
+        ActiveTheme, IconName, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         label::Label,
@@ -556,7 +556,9 @@ impl Render for GitLog {
                         Button::new("refresh-git-log")
                             .ghost()
                             .xsmall()
-                            .label("Refresh")
+                            .icon(IconName::RefreshCw)
+                            .accessibility_label("Refresh")
+                            .tooltip("Refresh")
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),
             )

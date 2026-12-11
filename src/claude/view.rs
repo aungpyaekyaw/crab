@@ -116,8 +116,8 @@ impl Render for ClaudePanel {
         };
         v_flex().id("claude-panel").test_support().size_full().min_h_0().gap_2().p_3().bg(cx.theme().background)
             .child(h_flex().gap_2().child(Label::new("Claude").text_lg().flex_1())
-                .child(Button::new("claude-settings").ghost().small().label("Settings").on_click(cx.listener(|this,_,window,cx|crate::settings::open_claude(this.root.clone(),window,cx))))
-                .child(Button::new("claude-close").ghost().small().label("Hide").on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Close)))))
+                .child(Button::new("claude-settings").ghost().small().icon(IconName::Settings).accessibility_label("Settings").tooltip("Settings").on_click(cx.listener(|this,_,window,cx|crate::settings::open_claude(this.root.clone(),window,cx))))
+                .child(Button::new("claude-close").ghost().small().icon(IconName::PanelRightClose).accessibility_label("Hide").tooltip("Hide").on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Close)))))
             .child(h_flex().gap_2().flex_wrap()
                 .child(Button::new("claude-connect").small().label(if connected{"Disconnect"}else if self.working{"Cancel"}else{"Connect"}).on_click(cx.listener(|this,_,window,cx|if this.client.is_some() || this.working{this.disconnect(cx)}else{this.connect(window,cx)})))
                 .when(self.signed_out && !connected && self.login.is_none(),|view|view.child(Button::new("claude-sign-in").small().primary().label("Sign in").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.sign_in(window,cx)))))
@@ -162,7 +162,7 @@ impl Render for ClaudePanel {
                     None if self.working => "Please wait…".into(),
                     None => "Ready".into(),
                 }).id("claude-status").text_xs().flex_1())
-                .child(Button::new("claude-stop").small().label("Stop").disabled(!self.conversation.running).on_click(cx.listener(|this,_,window,cx|this.stop(window,cx))))
-                .child(Button::new("claude-send").primary().small().label("Send").disabled(!connected || busy).on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Send)))))
+                .child(Button::new("claude-stop").small().icon(IconName::Square).accessibility_label("Stop").tooltip("Stop").disabled(!self.conversation.running).on_click(cx.listener(|this,_,window,cx|this.stop(window,cx))))
+                .child(Button::new("claude-send").primary().small().icon(IconName::ArrowUp).accessibility_label("Send").tooltip("Send").disabled(!connected || busy).on_click(cx.listener(|_,_,_,cx|cx.emit(PanelEvent::Send)))))
     }
 }

@@ -1,5 +1,6 @@
 pub(crate) mod attachment;
 mod client;
+mod questions;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -23,7 +24,6 @@ pub(crate) enum PanelEvent {
     Review(String),
     Close,
 }
-type UserQuestion = (Value, Vec<(String, String, Entity<InputState>)>);
 
 pub(crate) struct CodexPanel {
     root: Option<PathBuf>,
@@ -37,7 +37,7 @@ pub(crate) struct CodexPanel {
     history: Vec<Value>,
     history_visible: bool,
     approvals: Vec<Approval>,
-    question: Option<UserQuestion>,
+    questions: Vec<questions::UserQuestion>,
     login_id: Option<String>,
     error: Option<String>,
     working: bool,
@@ -64,7 +64,7 @@ impl CodexPanel {
             history: vec![],
             history_visible: false,
             approvals: vec![],
-            question: None,
+            questions: vec![],
             login_id: None,
             error: None,
             working: false,
@@ -187,7 +187,7 @@ impl CodexPanel {
         self.client = None;
         self.conversation = Conversation::default();
         self.approvals.clear();
-        self.question = None;
+        self.questions.clear();
         self.working = false;
         self.login_id = None;
         self.account = "Not connected".into();
@@ -368,7 +368,10 @@ impl CodexPanel {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter(|t| t["originator"] == "tiny_editor")
+                        // Include conversations created before the Crab rename.
+                        .filter(|t| {
+                            matches!(t["originator"].as_str(), Some("crab" | "tiny_editor"))
+                        })
                         .cloned()
                         .collect();
                     this.history_visible = true;
@@ -553,27 +556,8 @@ impl CodexPanel {
                     };
                     self.reply(id.clone(), Some(a.response(false)), cx);
                 }
-            } else if method == "item/tool/requestUserInput" && self.question.is_none() {
-                let questions = params["questions"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|q| {
-                        let options = q["options"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|v| v["label"].as_str())
-                            .collect::<Vec<_>>()
-                            .join(" / ");
-                        (
-                            q["id"].as_str().unwrap_or("").into(),
-                            format!("{}\n{}", q["question"].as_str().unwrap_or(""), options),
-                            cx.new(|cx| InputState::new(window, cx).placeholder("Your answer")),
-                        )
-                    })
-                    .collect();
-                self.question = Some((id.clone(), questions));
+            } else if method == "item/tool/requestUserInput" {
+                self.receive_question(id.clone(), params, window, cx);
             } else if method == "mcpServer/elicitation/request" {
                 self.reply(
                     id.clone(),
@@ -617,18 +601,14 @@ impl CodexPanel {
                 }
                 "serverRequest/resolved" => {
                     self.approvals.retain(|a| a.id != params["requestId"]);
-                    if self
-                        .question
-                        .as_ref()
-                        .is_some_and(|(id, _)| id == &params["requestId"])
-                    {
-                        self.question = None;
+                    if params["threadId"].as_str() == self.conversation.thread.as_deref() {
+                        self.questions.retain(|q| q.id != params["requestId"]);
                     }
                 }
                 _ => {
                     if self.conversation.event(method, params) {
                         self.approvals.clear();
-                        self.question = None;
+                        self.questions.clear();
                         cx.emit(PanelEvent::Busy(false));
                         if let Some(root) = &self.root {
                             cx.emit(PanelEvent::FilesChanged(root.clone()));
