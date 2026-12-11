@@ -384,6 +384,90 @@ fn formatting_is_undoable_and_preserves_newer_edits(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn rust_uses_vscode_colors_and_rehighlights_edits(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        component::{ActiveTheme, highlighter::SyntaxHighlighter},
+        rgb,
+    };
+    let directory = TestDirectory::new();
+    let path = directory.0.join("sample.rs");
+    let source = include_str!("fixtures/sample.rs");
+    fs::write(&path, source).unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        super::init(cx);
+    });
+    let mut editor = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|_| EditorArea::default());
+        editor = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let editor = editor.unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        editor.update(cx, |editor, cx| editor.open_file(&path, window, cx));
+        window.render_frame(cx);
+        let area = editor.read(cx);
+        let document = area.tabs[area.active.unwrap()].document().unwrap().clone();
+        let input = document.read(cx).input.clone();
+        assert_eq!(input.read(cx).language_name(), "rust");
+        let mut highlighter = SyntaxHighlighter::new("rust");
+        assert!(highlighter.update(None, input.read(cx).text(), None));
+        let theme = cx.theme().highlight_theme.clone();
+        let colors = highlighter.styles(&(0..source.len()), theme.as_ref());
+        for (token, hex) in [
+            ("// Rust", 0x6a9955),
+            ("/// A", 0x6a9955),
+            ("pub", 0x569cd6),
+            ("fn", 0x569cd6),
+            ("true", 0x569cd6),
+            ("self", 0x569cd6),
+            ("if enabled", 0xc586c0),
+            ("return", 0xc586c0),
+            ("Greeting", 0x4ec9b0),
+            ("usize", 0x4ec9b0),
+            ("welcome", 0xdcdcaa),
+            ("println", 0xdcdcaa),
+            ("to_string", 0xdcdcaa),
+            ("name:", 0x9cdcfe),
+            ("LIMIT", 0x4fc1ff),
+            ("42", 0xb5cea8),
+            ("1.5", 0xb5cea8),
+            ("Hello, editor!", 0xce9178),
+            ("raw string", 0xce9178),
+            ("'x'", 0xce9178),
+            ("\\n", 0xd7ba7d),
+            ("&&", 0xd4d4d4),
+        ] {
+            let offset = source.find(token).unwrap();
+            let style = colors.iter().find(|(range, _)| range.contains(&offset));
+            assert_eq!(
+                style.and_then(|(_, style)| style.color),
+                Some(rgb(hex).into()),
+                "Rust token {token:?} should use #{hex:x}"
+            );
+        }
+        let edited = "fn updated() { let value = 123; /* changed */ }";
+        input.update(cx, |input, cx| input.set_value(edited, window, cx));
+        window.render_frame(cx);
+        assert!(highlighter.update(None, input.read(cx).text(), None));
+        let colors = highlighter.styles(&(0..edited.len()), theme.as_ref());
+        for (token, hex) in [
+            ("updated", 0xdcdcaa),
+            ("123", 0xb5cea8),
+            ("changed", 0x6a9955),
+        ] {
+            let offset = edited.find(token).unwrap();
+            assert!(
+                colors.iter().any(|(range, style)| range.contains(&offset)
+                    && style.color == Some(rgb(hex).into()))
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn web_languages_use_webstorm_colors_and_keep_highlighting_after_edits(cx: &mut TestAppContext) {
     use gpui_kit::{
         component::{ActiveTheme, highlighter::SyntaxHighlighter},

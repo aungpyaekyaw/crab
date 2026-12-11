@@ -1,0 +1,13 @@
+{
+  "keyword": { "color": "#569CD6" },
+  "control": { "color": "#C586C0" },
+  "type": { "color": "#4EC9B0" },
+  "function": { "color": "#DCDCAA" },
+  "variable": { "color": "#9CDCFE" },
+  "constant": { "color": "#4FC1FF" },
+  "string": { "color": "#CE9178" },
+  "escape": { "color": "#D7BA7D" },
+  "number": { "color": "#B5CEA8" },
+  "comment": { "color": "#6A9955" },
+  "punctuation": { "color": "#D4D4D4" }
+}

@@ -58,6 +58,8 @@ pub(super) fn repository() -> TestDirectory {
 
 #[gpui_kit::test]
 fn log_selects_commits_with_mouse_and_keyboard_and_clears_old_projects(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, point, test::TestEventExt};
+
     let directory = repository();
     let non_repository = TestDirectory::new();
     cx.update(gpui_kit::init);
@@ -70,11 +72,21 @@ fn log_selects_commits_with_mouse_and_keyboard_and_clears_old_projects(cx: &mut 
     });
     VisualTestContext::from_window(handle.into(), cx).simulate_accessibility_activation();
     let view = view.unwrap();
+    let mut details_width = px(0.);
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("git-log").visible());
         assert!(window.find("commit-details").visible());
+        let details = window.find("commit-details").bounds();
+        let start = point(details.left(), details.top() + px(60.));
+        let end = start - point(px(120.), px(0.));
+        window.pointer_down(start, MouseButton::Left, cx);
+        window.pointer_move(end, Some(MouseButton::Left), cx);
+        window.pointer_up(end, MouseButton::Left, cx);
+        window.render_frame(cx);
+        details_width = window.find("commit-details").bounds().size.width;
+        assert!(details_width > details.size.width + px(100.));
         assert_eq!(view.read(cx).selected, Some(0));
         assert_eq!(window.find("commit-message").value(), Some("Merge feature"));
         assert!(
@@ -90,6 +102,10 @@ fn log_selects_commits_with_mouse_and_keyboard_and_clears_old_projects(cx: &mut 
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(view.read(cx).selected, Some(1));
+        assert_eq!(
+            window.find("commit-details").bounds().size.width,
+            details_width
+        );
         assert!(window.find(("changed-file", 0usize)).visible());
         window.press("end", cx);
     })
@@ -112,6 +128,14 @@ fn log_selects_commits_with_mouse_and_keyboard_and_clears_old_projects(cx: &mut 
     .unwrap();
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |log, _| log.selected), Some(3));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("commit-details").bounds().size.width,
+            details_width
+        );
+    })
+    .unwrap();
     cx.simulate_window_resize(handle.into(), size(px(480.), px(200.)));
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -120,6 +144,12 @@ fn log_selects_commits_with_mouse_and_keyboard_and_clears_old_projects(cx: &mut 
             size(px(480.), px(200.))
         );
         assert!(window.find("refresh-git-log").bounds().right() <= px(480.));
+        let details = window.find("commit-details").bounds();
+        let history = window.find("git-history-pane").bounds();
+        assert!(details.size.width >= px(180.));
+        assert!(history.size.width >= px(160.));
+        assert!(details.right() <= px(480.));
+        assert!(history.right() <= details.left());
     })
     .unwrap();
     view.update(cx, |log, cx| {

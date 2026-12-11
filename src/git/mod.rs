@@ -7,6 +7,7 @@ use gpui_kit::{
         h_flex,
         label::Label,
         menu::{ContextMenuExt, PopupMenuItem},
+        resizable::{ResizableState, h_resizable, resizable_panel},
         v_flex,
     },
     prelude::FluentBuilder,
@@ -44,6 +45,7 @@ pub(crate) struct GitLog {
     files_loading: bool,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    panes: Entity<ResizableState>,
     _load_task: Option<Task<()>>,
     _files_task: Option<Task<()>>,
     merge_dialog: Option<Entity<merge::dialog::MergeDialog>>,
@@ -66,6 +68,7 @@ impl GitLog {
             files_loading: false,
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
+            panes: cx.new(|_| ResizableState::default()),
             _load_task: None,
             _files_task: None,
             merge_dialog: None,
@@ -424,11 +427,8 @@ impl GitLog {
         v_flex()
             .id("commit-details")
             .test_support()
-            .w(px(280.))
-            .h_full()
-            .flex_shrink_0()
-            .border_l_1()
-            .border_color(cx.theme().border)
+            .size_full()
+            .min_w_0()
             .p_3()
             .gap_2()
             .overflow_y_scroll()
@@ -597,66 +597,77 @@ impl Render for GitLog {
                 )
             })
             .when(count > 0, |panel| {
-                panel.child(
-                    h_flex()
-                        .id("git-content")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_x_scroll()
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w(px(520. + self.lanes as f32 * LANE_WIDTH))
-                                .h_full()
-                                .child(
-                                    h_flex()
-                                        .h(px(26.))
-                                        .flex_shrink_0()
-                                        .gap_2()
-                                        .pr_2()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .border_b_1()
-                                        .border_color(cx.theme().border)
-                                        .child(
-                                            Label::new("Graph")
-                                                .w(px(graph_width(self.lanes)))
-                                                .flex_shrink_0(),
-                                        )
-                                        .child(Label::new("Commit").flex_1())
-                                        .child(Label::new("Author").w(px(110.)))
-                                        .child(Label::new("Date").w(px(82.)))
-                                        .child(Label::new("Hash").w(px(68.))),
+                let history = v_flex()
+                    .flex_1()
+                    .min_w(px(520. + self.lanes as f32 * LANE_WIDTH))
+                    .h_full()
+                    .child(
+                        h_flex()
+                            .h(px(26.))
+                            .flex_shrink_0()
+                            .gap_2()
+                            .pr_2()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                Label::new("Graph")
+                                    .w(px(graph_width(self.lanes)))
+                                    .flex_shrink_0(),
+                            )
+                            .child(Label::new("Commit").flex_1())
+                            .child(Label::new("Author").w(px(110.)))
+                            .child(Label::new("Date").w(px(82.)))
+                            .child(Label::new("Hash").w(px(68.))),
+                    )
+                    .child(
+                        div()
+                            .id("commit-history")
+                            .role(Role::ListBox)
+                            .aria_label("Commit history")
+                            .track_focus(&self.focus)
+                            .on_key_down(cx.listener(Self::key_down))
+                            .flex_1()
+                            .min_h_0()
+                            .child(
+                                uniform_list(
+                                    "commit-list",
+                                    count,
+                                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                                        range
+                                            .map(|index| this.commit_row(index, cx))
+                                            .collect::<Vec<_>>()
+                                    }),
                                 )
-                                .child(
-                                    div()
-                                        .id("commit-history")
-                                        .role(Role::ListBox)
-                                        .aria_label("Commit history")
-                                        .track_focus(&self.focus)
-                                        .on_key_down(cx.listener(Self::key_down))
-                                        .flex_1()
-                                        .min_h_0()
-                                        .child(
-                                            uniform_list(
-                                                "commit-list",
-                                                count,
-                                                cx.processor(
-                                                    |this, range: std::ops::Range<usize>, _, cx| {
-                                                        range
-                                                            .map(|index| this.commit_row(index, cx))
-                                                            .collect::<Vec<_>>()
-                                                    },
-                                                ),
-                                            )
-                                            .track_scroll(&self.scroll)
-                                            .h_full(),
-                                        ),
-                                ),
+                                .track_scroll(&self.scroll)
+                                .h_full(),
+                            ),
+                    );
+                panel.child(
+                    h_resizable("git-content")
+                        .with_state(&self.panes)
+                        .child(
+                            resizable_panel().size_range(px(160.)..Pixels::MAX).child(
+                                h_flex()
+                                    .id("git-history-pane")
+                                    .test_support()
+                                    .size_full()
+                                    .min_w_0()
+                                    .overflow_x_scroll()
+                                    .child(history),
+                            ),
                         )
                         .when_some(self.selected, |panel, index| {
                             panel.child(
-                                self.details(&self.history.as_ref().unwrap().commits[index], cx),
+                                resizable_panel()
+                                    .size(px(280.))
+                                    .flex_none()
+                                    .size_range(px(180.)..Pixels::MAX)
+                                    .child(self.details(
+                                        &self.history.as_ref().unwrap().commits[index],
+                                        cx,
+                                    )),
                             )
                         }),
                 )

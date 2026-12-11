@@ -5,6 +5,13 @@ It includes tabbed and split editing, project-wide search, an integrated termina
 Git diffs and merge tools, JavaScript/TypeScript language services, and Codex and
 Claude sidebars.
 
+Rust (`.rs`) files have live Tree-sitter syntax highlighting using VS Code's
+[Dark+ colors](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_plus.json)
+and its [base palette](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_vs.json).
+JavaScript/TypeScript retain the WebStorm Dark palette. Rust support currently
+covers syntax coloring; rust-analyzer completion, diagnostics, and rustfmt are
+not integrated. Try `src/editor/fixtures/sample.rs` to see the colors.
+
 ## Setup and run
 
 Install stable Rust and the [GPUI platform prerequisites](https://gpui-kit.com/docs/installation/).
