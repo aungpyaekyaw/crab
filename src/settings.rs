@@ -4,7 +4,7 @@ use std::{fs, io::Write, path::PathBuf};
 
 mod dialog;
 mod paths;
-pub(crate) use dialog::{open, open_claude, open_codex};
+pub(crate) use dialog::{open, open_claude, open_codex, open_service};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

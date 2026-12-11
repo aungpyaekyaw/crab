@@ -36,6 +36,13 @@ pub(super) struct Document {
 }
 
 impl Document {
+    pub(super) fn service_statuses(&self) -> Vec<language_services::indicator::ServiceStatus> {
+        self.services
+            .as_ref()
+            .map(|services| services.statuses())
+            .unwrap_or_default()
+    }
+
     pub(super) fn set_agent_readonly(&mut self, locked: bool, cx: &mut Context<Self>) {
         if locked {
             self._format = None;

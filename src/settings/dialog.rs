@@ -42,18 +42,33 @@ struct SettingsDialog {
 }
 
 pub(crate) fn open(project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
-    open_page(Page::Service, project, window, cx);
+    open_service(Service::TypeScript, project, window, cx);
+}
+
+pub(crate) fn open_service(
+    service: Service,
+    project: Option<PathBuf>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_page(Page::Service, service, project, window, cx);
 }
 
 pub(crate) fn open_codex(project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
-    open_page(Page::Codex, project, window, cx);
+    open_page(Page::Codex, Service::TypeScript, project, window, cx);
 }
 
 pub(crate) fn open_claude(project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
-    open_page(Page::Claude, project, window, cx);
+    open_page(Page::Claude, Service::TypeScript, project, window, cx);
 }
 
-fn open_page(page: Page, project: Option<PathBuf>, window: &mut Window, cx: &mut App) {
+fn open_page(
+    page: Page,
+    selected: Service,
+    project: Option<PathBuf>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let view = cx.new(|cx| {
         let settings = cx.try_global::<Settings>();
         let config = settings.map(|s| s.config.clone()).unwrap_or_default();
@@ -109,7 +124,7 @@ fn open_page(page: Page, project: Option<PathBuf>, window: &mut Window, cx: &mut
             claude_model,
             config,
             expanded: true,
-            selected: Service::TypeScript,
+            selected,
             commands,
             node,
             error,

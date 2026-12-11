@@ -2,11 +2,11 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     component::{
-        ActiveTheme, IconName, Sizable,
+        ActiveTheme, Disableable, IconName, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
         label::Label,
-        menu::{ContextMenuExt, PopupMenuItem},
+        menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
         resizable::{ResizableState, h_resizable, resizable_panel},
         v_flex,
     },
@@ -20,6 +20,7 @@ mod cherry_pick;
 mod graph;
 mod history;
 mod merge;
+mod repositories;
 pub(crate) use merge::{CherryPickRequest, GitAction};
 use merge::{MergeRequest, Operation};
 pub(crate) struct RepositoryChanged(pub PathBuf);
@@ -34,6 +35,7 @@ const COLORS: [u32; 6] = [0x6ea8fe, 0xc28aef, 0x5ec9a5, 0xf0b56b, 0xef7d95, 0x64
 
 pub(crate) struct GitLog {
     directory: Option<PathBuf>,
+    repositories: Option<Vec<PathBuf>>,
     history: Option<History>,
     rows: Vec<graph::Row>,
     lanes: usize,
@@ -57,6 +59,7 @@ impl GitLog {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         Self {
             directory: std::env::current_dir().ok(),
+            repositories: None,
             history: None,
             rows: Vec::new(),
             lanes: 1,
@@ -79,6 +82,8 @@ impl GitLog {
 
     pub(crate) fn set_directory(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
         self.directory = Some(directory);
+        self.repositories = None;
+        self.merge_error = None;
         self.history = None;
         self.refresh(cx);
     }
@@ -152,7 +157,23 @@ impl GitLog {
         merge::dialog::MergeDialog::open(&dialog, request, window, cx);
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn select_repository(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
+        if self.merge_busy(cx)
+            || self.directory.as_ref() == Some(&directory)
+            || !self
+                .repositories
+                .as_ref()
+                .is_some_and(|roots| roots.contains(&directory))
+        {
+            return;
+        }
+        self.directory = Some(directory);
+        self.history = None;
+        self.merge_error = None;
+        self.refresh(cx);
+    }
+
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         self._load_task = None;
         self._files_task = None;
         self.files_loading = false;
@@ -169,14 +190,30 @@ impl GitLog {
         self.history = None;
         self.selected = None;
         self.files.clear();
+        self.files_error = None;
+        self.rows.clear();
         self.loading = true;
+        let discover = self.repositories.is_none();
         cx.notify();
         self._load_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
+            let (roots, directory, result) = cx
                 .background_executor()
-                .spawn(async move { history::read_history(&directory) })
+                .spawn(async move {
+                    let roots = discover.then(|| repositories::discover(&directory));
+                    let directory = roots
+                        .as_ref()
+                        .and_then(|roots| roots.first())
+                        .cloned()
+                        .unwrap_or(directory);
+                    let result = history::read_history(&directory);
+                    (roots, directory, result)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if let Some(roots) = roots {
+                    this.repositories = Some(roots);
+                }
+                this.directory = Some(directory);
                 this.loading = false;
                 match result {
                     Ok(history) => {
@@ -535,6 +572,55 @@ impl Render for GitLog {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(Label::new("All branches").text_sm().flex_shrink_0())
+                    .when(
+                        self.repositories
+                            .as_ref()
+                            .is_some_and(|roots| roots.len() > 1),
+                        |header| {
+                            let roots = self.repositories.clone().unwrap();
+                            let selected = self.directory.clone();
+                            let log = cx.entity().downgrade();
+                            header.child(
+                                Button::new("git-log-repository")
+                                    .small()
+                                    .label(
+                                        selected
+                                            .as_deref()
+                                            .map(repositories::folder_name)
+                                            .unwrap_or_default(),
+                                    )
+                                    .icon(IconName::ChevronDown)
+                                    .accessibility_label("Git Log repository")
+                                    .tooltip(
+                                        selected
+                                            .as_ref()
+                                            .map(|path| path.display().to_string())
+                                            .unwrap_or_default(),
+                                    )
+                                    .max_w(px(180.))
+                                    .overflow_hidden()
+                                    .disabled(self.merge_busy(cx))
+                                    .dropdown_menu(move |mut menu, _, _| {
+                                        for root in &roots {
+                                            let log = log.clone();
+                                            let root = root.clone();
+                                            menu = menu.item(
+                                                PopupMenuItem::new(repositories::folder_name(
+                                                    &root,
+                                                ))
+                                                .checked(selected.as_ref() == Some(&root))
+                                                .on_click(move |_, _, cx| {
+                                                    let _ = log.update(cx, |log, cx| {
+                                                        log.select_repository(root.clone(), cx)
+                                                    });
+                                                }),
+                                            );
+                                        }
+                                        menu
+                                    }),
+                            )
+                        },
+                    )
                     .child(
                         Label::new(self.directory.as_ref().map_or_else(
                             || "No project".into(),

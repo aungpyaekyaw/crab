@@ -125,7 +125,7 @@ impl ProjectPanel {
         };
         if !directory
             .canonicalize()
-            .is_ok_and(|path| path.starts_with(root))
+            .is_ok_and(|path| path.starts_with(root) || root.starts_with(path))
         {
             return;
         }
@@ -235,9 +235,6 @@ impl Render for ProjectPanel {
             .min_w_0()
             .gap_2()
             .child(Label::new("Project"))
-            .when_some(self.directory.as_ref(), |header, path| {
-                header.child(Label::new(path.display().to_string()).truncate())
-            })
             .when(self.busy, |header| {
                 header.child(Label::new("Updating project files…"))
             })

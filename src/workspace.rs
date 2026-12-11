@@ -125,6 +125,8 @@ impl Workspace {
             cx.observe(&editor, |this, editor, cx| {
                 let path = editor.read(cx).active_path(cx);
                 this.branch_bar.update(cx, |bar, cx| bar.set_file_path(path, cx));
+                let services = editor.read(cx).active_language_services(cx);
+                this.branch_bar.update(cx, |bar, cx| bar.set_language_services(services, cx));
             }),
             cx.subscribe_in(&commit_panel, window, |this, panel, request: &OperationRequested, window, cx| {
                 if this.agent_busy(cx) || this.git_log.read(cx).merge_busy(cx) || panel.read(cx).busy() || this.project_panel.read(cx).busy() {
@@ -146,7 +148,7 @@ impl Workspace {
                 });
                 this.project_panel.update(cx, |panel, cx| panel.refresh_after_merge(&event.root, cx));
                 if let Some(root) = this.project_root.clone() {
-                    this.git_log.update(cx, |log, cx| log.set_directory(root.clone(), cx));
+                    this.git_log.update(cx, |log, cx| log.refresh(cx));
                     this.branch_bar.update(cx, |bar, cx| bar.set_directory(root, cx));
                 }
                 this.editor.update(cx, |editor, cx| editor.refresh_diffs(cx));

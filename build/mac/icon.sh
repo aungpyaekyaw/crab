@@ -5,7 +5,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 iconset="target/app-icon/Crab.iconset"
 mkdir -p "$iconset"
 
-# Include both standard and Retina representations, retaining transparent corners.
+# Include both standard and Retina representations, retaining the transparent background.
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" assets/icons/crab.png \
         --out "$iconset/icon_${size}x${size}.png" >/dev/null

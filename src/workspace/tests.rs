@@ -1138,3 +1138,60 @@ fn project_operations_create_open_files_and_delete_folders_only_after_saving(
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn language_badge_tracks_active_files_and_hides_for_diff_tabs(cx: &mut TestAppContext) {
+    let directory = crate::test_support::TestDirectory::new();
+    let ts = directory.0.join("main.ts");
+    let rs = directory.0.join("main.rs");
+    std::fs::write(&ts, "const value = 1;").unwrap();
+    std::fs::write(&rs, "fn main() {}").unwrap();
+    cx.update(gpui_kit::init);
+    let mut view = None;
+    let handle = cx.open_window(size(px(1000.), px(700.)), |window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(window, cx));
+        workspace.update(cx, |workspace, _| {
+            workspace.project_root = Some(directory.0.clone())
+        });
+        view = Some(workspace.clone());
+        Root::new(workspace, window, cx)
+    });
+    let view = view.unwrap();
+    for (path, label) in [
+        (&ts, "TypeScript language services"),
+        (&rs, "Rust language services"),
+        (&ts, "TypeScript language services"),
+    ] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            view.update(cx, |workspace, cx| {
+                workspace.editor.update(cx, |editor, cx| {
+                    editor.open_file(path, window, cx);
+                });
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("language-service-badge").label(), Some(label));
+            let badge = window.find("language-service-badge").bounds();
+            let bar = window.find("status-bar").bounds();
+            assert!(badge.right() <= bar.right());
+            assert!(badge.bottom() <= bar.bottom());
+        })
+        .unwrap();
+    }
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |workspace, cx| {
+            workspace.editor.update(cx, |editor, cx| {
+                editor.open_patch("Review", "diff --git a/main.ts b/main.ts\n--- a/main.ts\n+++ b/main.ts\n@@ -1 +1 @@\n-old\n+new\n", window, cx);
+            });
+        });
+    }).unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("language-service-badge").is_none());
+    })
+    .unwrap();
+}

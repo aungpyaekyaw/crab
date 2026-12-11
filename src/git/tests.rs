@@ -494,3 +494,64 @@ fn merge_commit_cherry_pick_menu_selects_the_requested_parent(cx: &mut TestAppCo
     assert_eq!(selected.borrow().as_ref().unwrap().mainline, Some(2));
     drop(subscription);
 }
+
+#[gpui_kit::test]
+fn repository_dropdown_switches_history_and_keeps_selection_on_refresh(cx: &mut TestAppContext) {
+    let (project, alpha, beta) = super::repositories::tests::multiple_repositories();
+    cx.update(gpui_kit::init);
+    let mut view = None;
+    let handle = cx.open_window(size(px(480.), px(300.)), |window, cx| {
+        let log = cx.new(GitLog::new);
+        log.update(cx, |log, cx| log.set_directory(project.0.clone(), cx));
+        view = Some(log.clone());
+        Root::new(log, window, cx)
+    });
+    VisualTestContext::from_window(handle.into(), cx).simulate_accessibility_activation();
+    let view = view.unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).directory.as_ref(), Some(&alpha));
+        assert_eq!(window.find("commit-message").value(), Some("alpha"));
+        assert!(window.find("refresh-git-log").bounds().right() <= px(480.));
+        window.click("git-log-repository", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(0usize).label(),
+            Some("alpha")
+        );
+        assert_eq!(
+            window.within("popup-menu").find(1usize).label(),
+            Some("beta")
+        );
+        window.within("popup-menu").click(1usize, cx);
+        assert!(view.read(cx).history.is_none());
+        assert!(view.read(cx).files.is_empty());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).directory.as_ref(), Some(&beta));
+        assert_eq!(window.find("commit-message").value(), Some("beta"));
+        window.click("refresh-git-log", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |log, _| log.directory.clone()),
+        Some(beta)
+    );
+    // Switching again before the first load completes must not publish stale history.
+    view.update(cx, |log, cx| {
+        log.select_repository(alpha.clone(), cx);
+        log.set_directory(project.0.join("beta"), cx);
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("git-log-repository").is_none());
+        assert_eq!(window.find("commit-message").value(), Some("beta"));
+    })
+    .unwrap();
+}

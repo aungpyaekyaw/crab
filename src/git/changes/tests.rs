@@ -296,3 +296,126 @@ fn checkboxes_bulk_stage_commit_and_delete_confirmation_work(cx: &mut TestAppCon
     }
     drop(subscription);
 }
+
+#[gpui_kit::test]
+fn repository_dropdown_scopes_changes_drafts_and_operations(cx: &mut TestAppContext) {
+    use crate::git::{repositories::tests::multiple_repositories, tests::git};
+    let (project, alpha, beta) = multiple_repositories();
+    std::fs::write(alpha.join("alpha.txt"), "alpha change").unwrap();
+    std::fs::write(beta.join("beta.txt"), "beta change").unwrap();
+    cx.update(gpui_kit::init);
+    let mut view = None;
+    let mut subscription = None;
+    let handle = cx.open_window(size(px(240.), px(600.)), |window, cx| {
+        let panel = cx.new(|cx| CommitPanel::new(window, cx));
+        subscription = Some(panel.update(cx, |_, cx| {
+            cx.subscribe_in(
+                &cx.entity(),
+                window,
+                |this, _, request: &super::OperationRequested, window, cx| {
+                    this.run(request.clone(), window, cx);
+                },
+            )
+        }));
+        panel.update(cx, |panel, cx| {
+            panel.set_directory(project.0.clone(), window, cx)
+        });
+        view = Some(panel.clone());
+        Root::new(panel, window, cx)
+    });
+    VisualTestContext::from_window(handle.into(), cx).simulate_accessibility_activation();
+    let view = view.unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find_by_label("Unstaged: alpha.txt").visible());
+        assert!(window.try_find_by_label("Unstaged: beta.txt").is_none());
+        assert!(window.find("commit-repository").bounds().right() <= px(240.));
+        view.update(cx, |panel, cx| {
+            panel
+                .message
+                .update(cx, |input, cx| input.set_value("alpha draft", window, cx));
+            panel.checked.insert((Group::Unstaged, "alpha.txt".into()));
+        });
+        window.click("commit-repository", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(0usize).label(),
+            Some("alpha")
+        );
+        assert_eq!(
+            window.within("popup-menu").find(1usize).label(),
+            Some("beta")
+        );
+        window.within("popup-menu").click(1usize, cx);
+        assert!(view.read(cx).status.is_none());
+        assert!(view.read(cx).checked.is_empty());
+        assert!(view.read(cx).message.read(cx).value().is_empty());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find_by_label("Unstaged: beta.txt").visible());
+        assert_eq!(view.read(cx).status.as_ref().unwrap().root, beta);
+        view.update(cx, |panel, cx| {
+            panel
+                .message
+                .update(cx, |input, cx| input.set_value("beta draft", window, cx));
+            panel.request(
+                super::Operation::Stage(panel.status.as_ref().unwrap().changes.clone()),
+                cx,
+            );
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        git(&project, &["-C", "beta", "diff", "--cached", "--name-only"]).trim(),
+        "beta.txt"
+    );
+    assert!(
+        git(
+            &project,
+            &["-C", "alpha", "diff", "--cached", "--name-only"]
+        )
+        .is_empty()
+    );
+    cx.update_window(handle.into(), |_, window, cx| {
+        view.update(cx, |panel, cx| {
+            panel.select_repository(alpha.clone(), window, cx)
+        });
+        assert_eq!(
+            view.read(cx).message.read(cx).value().as_str(),
+            "alpha draft"
+        );
+        // Cancel this pending load by switching immediately back.
+        view.update(cx, |panel, cx| {
+            panel.select_repository(beta.clone(), window, cx)
+        });
+        assert_eq!(
+            view.read(cx).message.read(cx).value().as_str(),
+            "beta draft"
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).status.as_ref().unwrap().root, beta);
+        assert!(window.find_by_label("Staged: beta.txt").visible());
+        view.update(cx, |panel, cx| {
+            panel.set_directory(alpha.clone(), window, cx)
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("commit-repository").is_none());
+        assert!(window.find_by_label("Unstaged: alpha.txt").visible());
+        assert!(view.read(cx).message.read(cx).value().is_empty());
+    })
+    .unwrap();
+    drop(subscription);
+}
