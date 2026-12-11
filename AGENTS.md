@@ -363,7 +363,14 @@ on macOS, `$XDG_CONFIG_HOME/tiny-editor/settings.json` (normally `~/.config`) on
 and `%APPDATA%\tiny-editor\settings.json` on Windows. The legacy directory name is
 preserved so the Crab rename keeps existing settings and recent projects. Malformed or externally changed
 settings files are preserved and reported instead of overwritten.
-This first integration does not include rename, go-to-definition, or ESLint quick fixes.
+**Edit → Go to Definition** (Cmd+B on macOS, Ctrl+B elsewhere, or F12) jumps to
+the symbol under the caret in JavaScript, JSX, TypeScript, and TSX files. It uses
+the TypeScript language service and opens the target file in an editor tab, reusing
+an existing tab and its live buffer when available. If the server returns multiple
+definitions, the first is opened. File targets are supported; unsupported URIs
+and request/open errors are reported in Editor Log. Responses are discarded if
+the source text, caret, or focus changes while the request is running.
+This first integration does not include rename or ESLint quick fixes.
 
 ### Codex
 

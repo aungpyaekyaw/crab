@@ -19,6 +19,7 @@ mod diagnostics;
 mod document;
 pub(crate) mod file;
 mod layout;
+mod navigation;
 
 pub(crate) use appearance::init;
 
@@ -244,6 +245,7 @@ impl EditorArea {
             }
             let file = TextFile::open(&path)?;
             let document = cx.new(|cx| Document::new(file, window, cx));
+            self.connect_navigation(&document, cx);
             let subscription = cx.observe(&document, |_, _, cx| cx.notify());
             self.tabs.push(OpenTab {
                 pane: self.active_pane,

@@ -116,7 +116,9 @@ impl Document {
         self.services = None;
         self.diagnostic_markers.clear(cx);
         self.input.update(cx, |input, cx| {
+            let show_document = input.lsp_mut().show_document.take();
             *input.lsp_mut() = Default::default();
+            input.lsp_mut().show_document = show_document;
             input.dismiss_lsp_overlays(cx);
             if let Some(diagnostics) = input.diagnostics_mut() {
                 diagnostics.clear();
@@ -131,6 +133,7 @@ impl Document {
         self.input.update(cx, |input, _| {
             input.lsp_mut().completion_provider = Some(provider.clone());
             input.lsp_mut().code_action_providers = vec![provider.clone()];
+            input.lsp_mut().definition_provider = Some(provider.clone());
             input.lsp_mut().hover_provider = Some(provider);
         });
         self.services = Some(services.clone());

@@ -88,6 +88,20 @@ pub(crate) fn init(cx: &mut App) {
         ),
         KeyBinding::new("alt-shift-f", FormatDocument, None),
         KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-b"
+            } else {
+                "ctrl-b"
+            },
+            gpui_kit::component::input::GoToDefinition,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            "f12",
+            gpui_kit::component::input::GoToDefinition,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
             "alt-enter",
             gpui_kit::component::input::ToggleCodeActions,
             Some("Input && mode == editor"),
@@ -159,6 +173,10 @@ pub(crate) fn init(cx: &mut App) {
         Menu::new("Edit").items([
             MenuItem::action("Find…", FindInFile),
             MenuItem::action("Replace…", ReplaceInFile),
+            MenuItem::action(
+                "Go to Definition",
+                gpui_kit::component::input::GoToDefinition,
+            ),
             MenuItem::separator(),
             MenuItem::action("Search Everywhere…", SearchProject),
         ]),
@@ -208,6 +226,10 @@ pub(crate) fn menu_bar(cx: &App) -> impl IntoElement {
                 .dropdown_menu(|menu, _, _| {
                     menu.menu("Find…", Box::new(FindInFile))
                         .menu("Replace…", Box::new(ReplaceInFile))
+                        .menu(
+                            "Go to Definition",
+                            Box::new(gpui_kit::component::input::GoToDefinition),
+                        )
                         .menu("Search Everywhere…", Box::new(SearchProject))
                 }),
         )

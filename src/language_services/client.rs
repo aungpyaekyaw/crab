@@ -121,6 +121,7 @@ impl Client {
                         "labelDetailsSupport":true,"resolveSupport":{"properties":["detail","documentation","additionalTextEdits"]}}},
                     "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix"]}}},
                     "hover":{"contentFormat":["markdown","plaintext"]},
+                    "definition":{"linkSupport":true},
                     "diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},
                     "publishDiagnostics":{"versionSupport":true}
                 }

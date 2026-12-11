@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 mod client;
+mod definitions;
 mod imports;
 pub(crate) mod indicator;
 mod providers;
