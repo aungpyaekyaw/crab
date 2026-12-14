@@ -23,6 +23,7 @@ pub(super) struct Document {
     pub(super) error: Option<String>,
     pub(super) diagnostic_markers: OverviewRulerDecorationCollection,
     pub(super) change_markers: GutterDecorationCollection,
+    pub(super) change_overview_markers: OverviewRulerDecorationCollection,
     pub(super) change_base: Option<String>,
     pub(super) change_previews:
         std::collections::HashMap<std::ops::Range<usize>, Rc<super::changes::ChangePreview>>,
@@ -69,6 +70,9 @@ impl Document {
         let change_markers = input.update(cx, |input, cx| {
             input.create_gutter_decorations_collection(Vec::new(), cx)
         });
+        let change_overview_markers = input.update(cx, |input, cx| {
+            input.create_overview_ruler_decorations_collection(Vec::new(), cx)
+        });
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 this.diagnostic_markers.clear(cx);
@@ -95,6 +99,7 @@ impl Document {
             error: None,
             diagnostic_markers,
             change_markers,
+            change_overview_markers,
             change_base: None,
             change_previews: Default::default(),
             change_preview_revision: 0,

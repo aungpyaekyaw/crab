@@ -1300,9 +1300,14 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 }
 
                 // Stop auto-scroll when mouse up, and also stop selecting.
+                // Clear selected_word_range unconditionally: if the mouse is
+                // released outside the editor the per-element on_mouse_up never
+                // fires, leaving a stale word-snap range that causes the next
+                // drag to select unrelated text.
                 state.update(cx, |state, _| {
                     state.auto_scroll.stop();
                     state.selecting = false;
+                    state.selected_word_range = None;
                     state.column_select_start = None;
                 });
             }

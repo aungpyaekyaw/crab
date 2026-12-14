@@ -900,7 +900,7 @@ impl Render for GitLog {
                                             }),
                                     );
                                 }
-                                menu
+                                menu.scrollable(true).max_h(px(300.))
                             })
                     })
                     .when(
@@ -994,7 +994,7 @@ impl Render for GitLog {
                                             }),
                                     );
                                 }
-                                menu
+                                menu.scrollable(true).max_h(px(300.))
                             })
                     })
                     .child(div().flex_1())

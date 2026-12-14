@@ -2274,6 +2274,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.silent_replace_text = silent;
         self.replace_text_in_range(None, "", window, cx);
         self.silent_replace_text = was_silent;
+        // After deletion, word-snap state from a prior double-click drag must be
+        // cleared. If the mouse was released outside the editor, the element-level
+        // handler only sets `selecting = false` and the per-element `on_mouse_up`
+        // never fires, leaving `selected_word_range` pointing at stale offsets.
+        // A subsequent drag would then snap the selection to unrelated text.
+        self.selected_word_range = None;
         self.undo_manager
             .record_selections(cursors, self.selections.iter().copied().collect());
         self.undo_manager.commit_transaction();
