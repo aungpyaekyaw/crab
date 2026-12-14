@@ -15,7 +15,7 @@ use crate::{
     editor::EditorArea,
     editor_log::{EditorLog, LogPanel},
     git::{
-        GitAction, GitLog, RepositoryChanged,
+        CommitPatchRequested, GitAction, GitLog, RepositoryChanged,
         branch::BranchBar,
         changes::{
             CommitPanel, DiffRequested, EditFileRequested, OperationFinished, OperationRequested,
@@ -187,6 +187,23 @@ impl Workspace {
                         .update(cx, |panel, cx| panel.refresh_after_merge(&event.0, cx));
                     this.commit_panel.update(cx, |panel, cx| panel.refresh(cx));
                     this.editor.update(cx, |editor, cx| editor.refresh_diffs(cx));
+                },
+            ),
+            cx.subscribe_in(
+                &git_log,
+                window,
+                |this, _, event: &EditFileRequested, window, cx| {
+                    this.editor
+                        .update(cx, |editor, cx| editor.open_file(&event.0, window, cx));
+                },
+            ),
+            cx.subscribe_in(
+                &git_log,
+                window,
+                |this, _, event: &CommitPatchRequested, window, cx| {
+                    this.editor.update(cx, |editor, cx| {
+                        editor.open_patch(&event.title, &event.patch, window, cx)
+                    });
                 },
             ),
             cx.subscribe_in(&project_panel, window, |this, panel, request: &ProjectOperationRequested, window, cx| {

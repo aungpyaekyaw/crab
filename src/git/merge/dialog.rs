@@ -75,6 +75,7 @@ impl MergeDialog {
             this.run(
                 move || match request {
                     GitAction::Merge(request) => super::start(&request),
+                    GitAction::MergeFastForward(_) => unreachable!(),
                     GitAction::CherryPick(request) => crate::git::cherry_pick::start(&request),
                     GitAction::Resume => super::inspect(&directory),
                 },
@@ -101,7 +102,8 @@ impl MergeDialog {
                 .background_executor()
                 .spawn(async move { operation() })
                 .await;
-            let _ = this.update_in(cx, |this, _, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let first_load = !this.loaded;
                 this.busy = false;
                 this.loaded = true;
                 match result {
@@ -127,6 +129,15 @@ impl MergeDialog {
                         .as_ref()
                         .map_or_else(|| this.directory.clone(), |s| s.root.clone()),
                 ));
+                // Auto-close if the initial merge/cherry-pick completed without conflicts.
+                if first_load
+                    && this.session.is_none()
+                    && this.files.is_empty()
+                    && this.error.is_none()
+                {
+                    window.close_dialog(cx);
+                    return;
+                }
                 cx.notify();
             });
         })

@@ -232,5 +232,71 @@ pub(super) fn read_files(directory: &Path, commit: &Commit) -> Result<Vec<Change
         .collect())
 }
 
+pub(super) fn commit_file_patch(
+    root: &Path,
+    path: &str,
+    commit_id: &str,
+    parent_id: Option<&str>,
+) -> Result<String, String> {
+    if !valid_id(commit_id) || parent_id.is_some_and(|p| !valid_id(p)) {
+        return Err("Invalid commit ID.".into());
+    }
+    let output = if let Some(parent) = parent_id {
+        git(
+            root,
+            &[
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                parent,
+                commit_id,
+                "--",
+                path,
+            ],
+        )?
+    } else {
+        git(
+            root,
+            &[
+                "--literal-pathspecs",
+                "diff-tree",
+                "--root",
+                "--no-commit-id",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-p",
+                commit_id,
+                "--",
+                path,
+            ],
+        )?
+    };
+    String::from_utf8(output).map_err(|_| "Diff output is not UTF-8.".into())
+}
+
+pub(super) fn local_diff_patch(
+    root: &Path,
+    path: &str,
+    commit_id: &str,
+) -> Result<String, String> {
+    if !valid_id(commit_id) {
+        return Err("Invalid commit ID.".into());
+    }
+    let output = git(
+        root,
+        &[
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            commit_id,
+            "--",
+            path,
+        ],
+    )?;
+    String::from_utf8(output).map_err(|_| "Diff output is not UTF-8.".into())
+}
+
 #[cfg(test)]
 mod tests;

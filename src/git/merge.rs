@@ -31,6 +31,7 @@ pub(crate) struct CherryPickRequest {
 #[derive(Clone, Debug)]
 pub(crate) enum GitAction {
     Merge(MergeRequest),
+    MergeFastForward(MergeRequest),
     CherryPick(CherryPickRequest),
     Resume,
 }
@@ -190,6 +191,32 @@ pub(super) fn start(request: &MergeRequest) -> Result<Progress, String> {
         }
     }
     Ok(progress)
+}
+
+pub(super) fn start_fast_forward(request: &MergeRequest) -> Result<PathBuf, String> {
+    if !request.reference.starts_with("refs/heads/")
+        && !request.reference.starts_with("refs/remotes/")
+    {
+        return Err("Merge source must be a local or remote-tracking branch.".into());
+    }
+    let progress = inspect(&request.directory)?;
+    check_idle(&progress)?;
+    let root = PathBuf::from(text(&request.directory, &["rev-parse", "--show-toplevel"])?);
+    if text(&root, &["symbolic-ref", "--quiet", "HEAD"])?
+        != format!("refs/heads/{}", request.current)
+        || text(&root, &["rev-parse", "HEAD"])? != request.head
+        || text(&root, &["rev-parse", "--verify", &request.reference])? != request.tip
+    {
+        return Err(
+            "Branches changed since the log loaded. Refresh the Git Log and try again.".into(),
+        );
+    }
+    if request.reference == format!("refs/heads/{}", request.current) {
+        return Err("Cannot merge a branch into itself.".into());
+    }
+    check_worktree(&root, Some(&request.head), &request.tip)?;
+    git(&root, &["merge", "--ff-only", &request.reference])?;
+    Ok(root)
 }
 
 pub(super) fn check_sequence(root: &Path) -> Result<(), String> {
