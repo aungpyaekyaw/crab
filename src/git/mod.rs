@@ -233,6 +233,7 @@ impl GitLog {
         self.files.clear();
         self.files_error = None;
         self.rows.clear();
+        self.filtered_rows.clear();
         self.loading = true;
         let discover = self.repositories.is_none();
         cx.notify();
