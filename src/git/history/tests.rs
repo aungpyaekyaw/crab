@@ -65,3 +65,36 @@ fn preserves_multiline_messages_and_handles_non_utf8_text() {
     assert_eq!(commits[0].subject(), "subject");
     assert!(commits[0].message.contains("body\t�"));
 }
+
+#[test]
+fn branch_membership_includes_ancestors_and_remotes_but_not_symbolic_aliases() {
+    let directory = repository();
+    git(
+        &directory,
+        &["update-ref", "refs/remotes/origin/main", "main"],
+    );
+    git(
+        &directory,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let history = read_history(&directory.0).unwrap();
+    let tip = &history.commits[0];
+    assert_eq!(
+        super::containing_branches(&directory.0, &tip.id).unwrap(),
+        ["main", "origin/main"]
+    );
+    let root = history
+        .commits
+        .iter()
+        .find(|c| c.parents.is_empty())
+        .unwrap();
+    let branches = super::containing_branches(&directory.0, &root.id).unwrap();
+    assert!(branches.contains(&"feature".to_owned()));
+    assert!(branches.contains(&"main".to_owned()));
+    assert!(!branches.contains(&"origin/HEAD".to_owned()));
+    assert!(super::containing_branches(&directory.0, "--all").is_err());
+}

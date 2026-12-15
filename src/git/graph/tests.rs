@@ -68,3 +68,29 @@ fn supports_octopus_merges_and_parents_beyond_the_loaded_page() {
     );
     assert!(layout(&[]).0.is_empty());
 }
+
+#[test]
+fn cuts_only_long_connections_and_preserves_commit_endpoints() {
+    let mut commits = vec![commit("tip", &["root", "outside"])];
+    for _ in 0..10 {
+        commits.push(commit("unrelated", &[]));
+    }
+    commits.push(commit("root", &[]));
+    let (mut rows, _) = layout(&commits);
+    let first = rows[0].edges.len();
+    super::cut_long_edges(&mut rows);
+    assert_eq!(rows[0].edges.len(), first);
+    assert!(rows[1].edges.iter().all(|e| e.to.1 == 0.35));
+    assert!(rows[5].edges.is_empty());
+    assert!(rows[10].edges.iter().any(|e| e.from.1 == 0.65));
+    assert!(rows[11].edges.iter().any(|e| e.to.1 == 0.5));
+
+    let (mut short, _) = layout(&[
+        commit("tip", &["root"]),
+        commit("other", &[]),
+        commit("root", &[]),
+    ]);
+    super::cut_long_edges(&mut short);
+    assert_eq!(short[1].edges[0].from.1, 0.);
+    assert_eq!(short[1].edges[0].to.1, 1.);
+}

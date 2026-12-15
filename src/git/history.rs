@@ -175,6 +175,42 @@ fn parse_log(output: &[u8]) -> Result<Vec<Commit>, String> {
         .collect()
 }
 
+pub(super) fn containing_branches(directory: &Path, id: &str) -> Result<Vec<String>, String> {
+    if !valid_id(id) {
+        return Err("Invalid commit ID".into());
+    }
+    let output = git(
+        directory,
+        &[
+            "for-each-ref",
+            "--contains",
+            id,
+            "--format=%(refname)%00%(symref)",
+            "refs/heads/",
+            "refs/remotes/",
+        ],
+    )?;
+    String::from_utf8(output)
+        .map_err(|_| "Branch names must be UTF-8".to_owned())?
+        .lines()
+        .filter_map(|line| {
+            let Some((reference, symbolic)) = line.split_once('\0') else {
+                return Some(Err("Invalid branch record".into()));
+            };
+            if !symbolic.is_empty() {
+                return None;
+            }
+            Some(
+                reference
+                    .strip_prefix("refs/heads/")
+                    .or_else(|| reference.strip_prefix("refs/remotes/"))
+                    .map(str::to_owned)
+                    .ok_or_else(|| "Invalid branch reference".into()),
+            )
+        })
+        .collect()
+}
+
 pub(super) fn read_files(directory: &Path, commit: &Commit) -> Result<Vec<ChangedFile>, String> {
     if !valid_id(&commit.id) || commit.parents.iter().any(|id| !valid_id(id)) {
         return Err("Invalid commit ID".into());
@@ -275,11 +311,7 @@ pub(super) fn commit_file_patch(
     String::from_utf8(output).map_err(|_| "Diff output is not UTF-8.".into())
 }
 
-pub(super) fn local_diff_patch(
-    root: &Path,
-    path: &str,
-    commit_id: &str,
-) -> Result<String, String> {
+pub(super) fn local_diff_patch(root: &Path, path: &str, commit_id: &str) -> Result<String, String> {
     if !valid_id(commit_id) {
         return Err("Invalid commit ID.".into());
     }

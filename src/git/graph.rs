@@ -73,6 +73,48 @@ pub(super) fn layout(commits: &[Commit]) -> (Vec<Row>, usize) {
     (rows, width)
 }
 
+// Keep both ends of long connections; lane positions remain stable when toggling.
+pub(super) fn cut_long_edges(rows: &mut [Row]) {
+    for start in 0..rows.len() {
+        let edges = rows[start].edges.clone();
+        for edge in edges {
+            if edge.from.0 != edge.to.0 || edge.from.1 != 0. || edge.to.1 != 1. {
+                continue;
+            }
+            let matches = |candidate: &Edge| {
+                candidate.from == edge.from
+                    && candidate.to == edge.to
+                    && candidate.color == edge.color
+            };
+            let end = start
+                + rows[start..]
+                    .iter()
+                    .take_while(|row| row.edges.iter().any(&matches))
+                    .count();
+            if end - start <= 6 {
+                continue;
+            }
+            rows[start]
+                .edges
+                .iter_mut()
+                .find(|e| matches(e))
+                .unwrap()
+                .to
+                .1 = 0.35;
+            rows[end - 1]
+                .edges
+                .iter_mut()
+                .find(|e| matches(e))
+                .unwrap()
+                .from
+                .1 = 0.65;
+            for row in &mut rows[start + 1..end - 1] {
+                row.edges.retain(|e| !matches(e));
+            }
+        }
+    }
+}
+
 fn insert(lanes: &mut Vec<Option<(String, usize)>>, id: &str, next_color: &mut usize) -> usize {
     let lane = lanes
         .iter()

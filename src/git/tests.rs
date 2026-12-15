@@ -89,6 +89,21 @@ fn log_selects_commits_with_mouse_and_keyboard_and_clears_old_projects(cx: &mut 
         assert!(details_width > details.size.width + px(100.));
         assert_eq!(view.read(cx).selected, Some(0));
         assert_eq!(window.find("commit-message").value(), Some("Merge feature"));
+        assert_eq!(
+            window.find("commit-branches").value(),
+            Some("In 1 branch: main")
+        );
+        assert!(window.find("git-log-settings").visible());
+        assert!(!view.read(cx).long_edges);
+        window.click("git-log-settings", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within("popup-menu").find(0usize).label(),
+            Some("Long Edges")
+        );
+        window.within("popup-menu").click(0usize, cx);
+        assert!(view.read(cx).long_edges);
+        window.render_frame(cx);
         assert!(
             window
                 .debug_a11y_tree_json()

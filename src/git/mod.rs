@@ -48,6 +48,8 @@ pub(crate) struct GitLog {
     lanes: usize,
     selected: Option<usize>,
     files: Vec<ChangedFile>,
+    containing_branches: Result<Vec<String>, String>,
+    long_edges: bool,
     error: Option<String>,
     files_error: Option<String>,
     loading: bool,
@@ -77,6 +79,8 @@ impl GitLog {
             lanes: 1,
             selected: None,
             files: Vec::new(),
+            containing_branches: Ok(Vec::new()),
+            long_edges: false,
             error: None,
             files_error: None,
             loading: false,
@@ -260,6 +264,9 @@ impl GitLog {
                 match result {
                     Ok(history) => {
                         (this.rows, this.lanes) = graph::layout(&history.commits);
+                        if !this.long_edges {
+                            graph::cut_long_edges(&mut this.rows);
+                        }
                         let prev_selected = history
                             .commits
                             .iter()
@@ -312,12 +319,7 @@ impl GitLog {
         }));
     }
 
-    fn show_local_diff_patch(
-        &mut self,
-        path: String,
-        commit_id: String,
-        cx: &mut Context<Self>,
-    ) {
+    fn show_local_diff_patch(&mut self, path: String, commit_id: String, cx: &mut Context<Self>) {
         let Some(root) = self.directory.clone() else {
             return;
         };
@@ -350,10 +352,10 @@ impl GitLog {
             });
         self.filtered_rows = (0..commits.len())
             .filter(|&i| {
-                if let Some(ref set) = branch_set {
-                    if !set.contains(&i) {
-                        return false;
-                    }
+                if let Some(ref set) = branch_set
+                    && !set.contains(&i)
+                {
+                    return false;
                 }
                 if let Some(ref author) = self.author_filter {
                     let commit_author = commits[i]
@@ -373,10 +375,10 @@ impl GitLog {
     fn set_branch_filter(&mut self, branch_ref: Option<String>, cx: &mut Context<Self>) {
         self.branch_filter = branch_ref;
         self.apply_filters();
-        if let Some(selected) = self.selected {
-            if !self.filtered_rows.contains(&selected) {
-                self.selected = self.filtered_rows.first().copied();
-            }
+        if let Some(selected) = self.selected
+            && !self.filtered_rows.contains(&selected)
+        {
+            self.selected = self.filtered_rows.first().copied();
         }
         cx.notify();
     }
@@ -384,10 +386,10 @@ impl GitLog {
     fn set_author_filter(&mut self, author: Option<String>, cx: &mut Context<Self>) {
         self.author_filter = author;
         self.apply_filters();
-        if let Some(selected) = self.selected {
-            if !self.filtered_rows.contains(&selected) {
-                self.selected = self.filtered_rows.first().copied();
-            }
+        if let Some(selected) = self.selected
+            && !self.filtered_rows.contains(&selected)
+        {
+            self.selected = self.filtered_rows.first().copied();
         }
         cx.notify();
     }
@@ -406,19 +408,27 @@ impl GitLog {
         };
         self.selected = Some(index);
         if let Some(filtered_pos) = self.filtered_rows.iter().position(|&i| i == index) {
-            self.scroll.scroll_to_item(filtered_pos, ScrollStrategy::Nearest);
+            self.scroll
+                .scroll_to_item(filtered_pos, ScrollStrategy::Nearest);
         }
         self.files.clear();
         self.files_error = None;
         self.files_loading = true;
+        self.containing_branches = Ok(Vec::new());
         self._files_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { history::read_files(&directory, &commit) })
+                .spawn(async move {
+                    (
+                        history::read_files(&directory, &commit),
+                        history::containing_branches(&directory, &commit.id),
+                    )
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.files_loading = false;
-                match result {
+                this.containing_branches = result.1;
+                match result.0 {
                     Ok(files) => this.files = files,
                     Err(error) => this.files_error = Some(error),
                 }
@@ -684,6 +694,29 @@ impl GitLog {
                             }),
                     ),
             )
+            .when(!self.files_loading, |panel| {
+                panel.child(
+                    Label::new(match &self.containing_branches {
+                        Ok(branches) => format!(
+                            "In {} {}: {}",
+                            branches.len(),
+                            if branches.len() == 1 {
+                                "branch"
+                            } else {
+                                "branches"
+                            },
+                            if branches.is_empty() {
+                                "none".into()
+                            } else {
+                                branches.join(", ")
+                            }
+                        ),
+                        Err(error) => format!("Could not load branches: {error}"),
+                    })
+                    .id("commit-branches")
+                    .text_xs(),
+                )
+            })
             .child(
                 Label::new(if commit.parents.len() > 1 {
                     "Changed files · vs first parent"
@@ -755,29 +788,27 @@ impl GitLog {
                                 }),
                         )
                         .item(
-                            PopupMenuItem::new("Show changes")
-                                .on_click(move |_, _, cx| {
-                                    let _ = changes_log.update(cx, |log, cx| {
-                                        log.show_commit_patch(
-                                            changes_path.clone(),
-                                            changes_id.clone(),
-                                            changes_parent.clone(),
-                                            cx,
-                                        )
-                                    });
-                                }),
+                            PopupMenuItem::new("Show changes").on_click(move |_, _, cx| {
+                                let _ = changes_log.update(cx, |log, cx| {
+                                    log.show_commit_patch(
+                                        changes_path.clone(),
+                                        changes_id.clone(),
+                                        changes_parent.clone(),
+                                        cx,
+                                    )
+                                });
+                            }),
                         )
                         .item(
-                            PopupMenuItem::new("Show diff with local")
-                                .on_click(move |_, _, cx| {
-                                    let _ = local_log.update(cx, |log, cx| {
-                                        log.show_local_diff_patch(
-                                            local_path.clone(),
-                                            local_id.clone(),
-                                            cx,
-                                        )
-                                    });
-                                }),
+                            PopupMenuItem::new("Show diff with local").on_click(move |_, _, cx| {
+                                let _ = local_log.update(cx, |log, cx| {
+                                    log.show_local_diff_patch(
+                                        local_path.clone(),
+                                        local_id.clone(),
+                                        cx,
+                                    )
+                                });
+                            }),
                         )
                     })
             }))
@@ -802,7 +833,7 @@ impl Render for GitLog {
             if filtered {
                 format!("{count} of {total_count}+ commits")
             } else {
-                format!("Latest {total_count} commits")
+                format!("Last {total_count} commits")
             }
         } else if filtered {
             format!("{count} of {total_count} commits")
@@ -820,12 +851,7 @@ impl Render for GitLog {
             h.commits
                 .iter()
                 .filter_map(|c| {
-                    let name = c
-                        .author
-                        .split(" <")
-                        .next()
-                        .unwrap_or(&c.author)
-                        .to_owned();
+                    let name = c.author.split(" <").next().unwrap_or(&c.author).to_owned();
                     seen.insert(name.clone()).then_some(name)
                 })
                 .collect()
@@ -834,7 +860,12 @@ impl Render for GitLog {
             .branch_filter
             .as_ref()
             .and_then(|branch_ref| {
-                self.history.as_ref()?.branches.iter().find(|b| &b.reference == branch_ref).map(|b| b.name.clone())
+                self.history
+                    .as_ref()?
+                    .branches
+                    .iter()
+                    .find(|b| &b.reference == branch_ref)
+                    .map(|b| b.name.clone())
             })
             .unwrap_or_else(|| "All branches".to_owned());
         let author_label = self
@@ -854,8 +885,8 @@ impl Render for GitLog {
                 h_flex()
                     .h(px(32.))
                     .flex_shrink_0()
-                    .px_2()
-                    .gap_3()
+                    .px_1()
+                    .gap_1()
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child({
@@ -866,6 +897,8 @@ impl Render for GitLog {
                             .label(branch_label)
                             .icon(IconName::ChevronDown)
                             .accessibility_label("Branch filter")
+                            .min_w_0()
+                            .flex_shrink_1()
                             .max_w(px(180.))
                             .overflow_hidden()
                             .dropdown_menu(move |mut menu, _, _| {
@@ -889,16 +922,16 @@ impl Render for GitLog {
                                     let name = name.clone();
                                     let checked = filter.as_deref() == Some(reference.as_str());
                                     menu = menu.item(
-                                        PopupMenuItem::new(name)
-                                            .checked(checked)
-                                            .on_click(move |_, _, cx| {
+                                        PopupMenuItem::new(name).checked(checked).on_click(
+                                            move |_, _, cx| {
                                                 let _ = log.update(cx, |log, cx| {
                                                     log.set_branch_filter(
                                                         Some(reference.clone()),
                                                         cx,
                                                     )
                                                 });
-                                            }),
+                                            },
+                                        ),
                                     );
                                 }
                                 menu.scrollable(true).max_h(px(300.))
@@ -923,6 +956,8 @@ impl Render for GitLog {
                                     )
                                     .icon(IconName::ChevronDown)
                                     .accessibility_label("Git Log repository")
+                                    .min_w_0()
+                                    .flex_shrink_1()
                                     .tooltip(
                                         selected
                                             .as_ref()
@@ -961,6 +996,8 @@ impl Render for GitLog {
                             .label(author_label)
                             .icon(IconName::ChevronDown)
                             .accessibility_label("Author filter")
+                            .min_w_0()
+                            .flex_shrink_1()
                             .max_w(px(160.))
                             .overflow_hidden()
                             .dropdown_menu(move |mut menu, _, _| {
@@ -987,10 +1024,7 @@ impl Render for GitLog {
                                             .checked(checked)
                                             .on_click(move |_, _, cx| {
                                                 let _ = log.update(cx, |log, cx| {
-                                                    log.set_author_filter(
-                                                        Some(author.clone()),
-                                                        cx,
-                                                    )
+                                                    log.set_author_filter(Some(author.clone()), cx)
                                                 });
                                             }),
                                     );
@@ -999,12 +1033,39 @@ impl Render for GitLog {
                             })
                     })
                     .child(div().flex_1())
-                    .child(
-                        Label::new(status)
-                            .text_xs()
-                            .flex_shrink_0()
-                            .text_color(cx.theme().muted_foreground),
-                    )
+                    .child({
+                        let log = cx.entity().downgrade();
+                        let long_edges = self.long_edges;
+                        Button::new("git-log-settings")
+                            .ghost()
+                            .xsmall()
+                            .label(status)
+                            .icon(IconName::ChevronDown)
+                            .accessibility_label("Git Log settings")
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .overflow_hidden()
+                            .dropdown_menu(move |menu, _, _| {
+                                let log = log.clone();
+                                menu.item(
+                                    PopupMenuItem::new("Long Edges")
+                                        .checked(long_edges)
+                                        .on_click(move |_, _, cx| {
+                                            let _ = log.update(cx, |log, cx| {
+                                                log.long_edges = !log.long_edges;
+                                                if let Some(history) = &log.history {
+                                                    (log.rows, log.lanes) =
+                                                        graph::layout(&history.commits);
+                                                    if !log.long_edges {
+                                                        graph::cut_long_edges(&mut log.rows);
+                                                    }
+                                                }
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                            })
+                    })
                     .child(
                         Button::new("refresh-git-log")
                             .ghost()
@@ -1051,14 +1112,17 @@ impl Render for GitLog {
                         .text_sm(),
                 )
             })
-            .when(self.history.is_some() && total_count > 0 && count == 0, |panel| {
-                panel.child(
-                    Label::new("No commits match the filter.")
-                        .id("git-filtered-empty")
-                        .p_3()
-                        .text_sm(),
-                )
-            })
+            .when(
+                self.history.is_some() && total_count > 0 && count == 0,
+                |panel| {
+                    panel.child(
+                        Label::new("No commits match the filter.")
+                            .id("git-filtered-empty")
+                            .p_3()
+                            .text_sm(),
+                    )
+                },
+            )
             .when(count > 0, |panel| {
                 let history = v_flex()
                     .flex_1()
@@ -1180,6 +1244,13 @@ fn paint_graph(row: graph::Row, lanes: usize) -> impl IntoElement {
                 let mut line = PathBuilder::stroke(px(1.5));
                 line.move_to(position(edge.from.0, edge.from.1));
                 line.line_to(position(edge.to.0, edge.to.1));
+                for endpoint in [edge.from, edge.to] {
+                    if endpoint.1 == 0.35 || endpoint.1 == 0.65 {
+                        let end = position(endpoint.0, endpoint.1);
+                        line.move_to(end - point(px(3.), px(2.)));
+                        line.line_to(end + point(px(3.), px(2.)));
+                    }
+                }
                 if let Ok(path) = line.build() {
                     window.paint_path(path, rgb(COLORS[edge.color % COLORS.len()]));
                 }
