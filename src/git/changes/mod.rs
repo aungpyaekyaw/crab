@@ -401,9 +401,10 @@ impl CommitPanel {
                     root: self.status.as_ref().unwrap().root.clone(),
                     change: change.clone(),
                 };
-                let color = match group {
-                    Group::Staged => rgb(0x6ea8fe),
-                    Group::Unstaged => rgb(0xef7d95),
+                let color = match change.status {
+                    'A' | '?' => rgb(0x5ec9a5),
+                    'D' => rgb(0x6b7280),
+                    _ => rgb(0x6ea8fe),
                 };
                 let edit_path = request.root.join(&change.path);
                 let check_path = change.path.clone();
