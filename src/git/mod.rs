@@ -6,6 +6,7 @@ use gpui_kit::{
         ActiveTheme, Disableable, IconName, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
+        input::{Input, InputEvent, InputState},
         label::Label,
         menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
         resizable::{ResizableState, h_resizable, resizable_panel},
@@ -66,11 +67,25 @@ pub(crate) struct GitLog {
     _patch_task: Option<Task<()>>,
     branch_filter: Option<String>,
     author_filter: Option<String>,
+    search_query: String,
+    search_input: Entity<InputState>,
+    _search_subscription: Subscription,
     filtered_rows: Vec<usize>,
 }
 
 impl GitLog {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search commits…")
+        });
+        let search_subscription = cx.subscribe(&search_input, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.search_query = input.read(cx).value().to_owned();
+                this.apply_filters();
+                this.selected = this.filtered_rows.first().copied();
+                cx.notify();
+            }
+        });
         Self {
             directory: std::env::current_dir().ok(),
             repositories: None,
@@ -97,6 +112,9 @@ impl GitLog {
             _patch_task: None,
             branch_filter: None,
             author_filter: None,
+            search_query: String::new(),
+            search_input,
+            _search_subscription: search_subscription,
             filtered_rows: Vec::new(),
         }
     }
@@ -263,10 +281,6 @@ impl GitLog {
                 this.loading = false;
                 match result {
                     Ok(history) => {
-                        (this.rows, this.lanes) = graph::layout(&history.commits);
-                        if !this.long_edges {
-                            graph::cut_long_edges(&mut this.rows);
-                        }
                         let prev_selected = history
                             .commits
                             .iter()
@@ -341,6 +355,14 @@ impl GitLog {
             self.filtered_rows = Vec::new();
             return;
         };
+        if self.branch_filter.as_ref().is_some_and(|reference| {
+            !history
+                .branches
+                .iter()
+                .any(|branch| &branch.reference == reference)
+        }) {
+            self.branch_filter = None;
+        }
         let commits = &history.commits;
         let branch_set: Option<HashSet<usize>> =
             self.branch_filter.as_ref().and_then(|branch_ref| {
@@ -350,6 +372,7 @@ impl GitLog {
                     .find(|b| &b.reference == branch_ref)
                     .map(|branch| ancestor_indices(commits, &branch.tip))
             });
+        let search = self.search_query.to_lowercase();
         self.filtered_rows = (0..commits.len())
             .filter(|&i| {
                 if let Some(ref set) = branch_set
@@ -367,9 +390,27 @@ impl GitLog {
                         return false;
                     }
                 }
+                if !search.is_empty() {
+                    let commit = &commits[i];
+                    let matches = commit.message.to_lowercase().contains(&search)
+                        || commit.author.to_lowercase().contains(&search)
+                        || commit.id.starts_with(&search);
+                    if !matches {
+                        return false;
+                    }
+                }
                 true
             })
             .collect();
+        let visible: Vec<_> = self
+            .filtered_rows
+            .iter()
+            .map(|&index| commits[index].clone())
+            .collect();
+        (self.rows, self.lanes) = graph::layout(&visible);
+        if !self.long_edges {
+            self.lanes = graph::cut_long_edges(&mut self.rows);
+        }
     }
 
     fn set_branch_filter(&mut self, branch_ref: Option<String>, cx: &mut Context<Self>) {
@@ -509,7 +550,7 @@ impl GitLog {
                 this.focus.focus(window, cx);
                 this.select(index, cx);
             }))
-            .child(paint_graph(self.rows[index].clone(), self.lanes))
+            .child(paint_graph(self.rows[filtered_index].clone(), self.lanes))
             .child(
                 h_flex()
                     .flex_1()
@@ -1032,6 +1073,13 @@ impl Render for GitLog {
                                 menu.scrollable(true).max_h(px(300.))
                             })
                     })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(80.))
+                            .max_w(px(220.))
+                            .child(Input::new(&self.search_input).aria_label("Search commits")),
+                    )
                     .child(div().flex_1())
                     .child({
                         let log = cx.entity().downgrade();
@@ -1053,13 +1101,7 @@ impl Render for GitLog {
                                         .on_click(move |_, _, cx| {
                                             let _ = log.update(cx, |log, cx| {
                                                 log.long_edges = !log.long_edges;
-                                                if let Some(history) = &log.history {
-                                                    (log.rows, log.lanes) =
-                                                        graph::layout(&history.commits);
-                                                    if !log.long_edges {
-                                                        graph::cut_long_edges(&mut log.rows);
-                                                    }
-                                                }
+                                                log.apply_filters();
                                                 cx.notify();
                                             });
                                         }),

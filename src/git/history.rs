@@ -1,7 +1,7 @@
-use std::{path::Path, process::Command};
+use std::{collections::HashSet, path::Path, process::Command};
 
-// shortcut: load at most 200 commits, add pagination when browsing older history is needed.
-pub(super) const LIMIT: usize = 200;
+// shortcut: load at most 1000 commits, add pagination when browsing older history is needed.
+pub(super) const LIMIT: usize = 1000;
 
 #[derive(Clone, Debug)]
 pub(super) struct Commit {
@@ -65,7 +65,7 @@ pub(super) fn read_history(directory: &Path) -> Result<History, String> {
         &[
             "log",
             "--all",
-            "--topo-order",
+            "--date-order",
             "--no-color",
             "--decorate=short",
             "-n",
@@ -78,6 +78,7 @@ pub(super) fn read_history(directory: &Path) -> Result<History, String> {
     let mut commits = parse_log(&output)?;
     let truncated = commits.len() > LIMIT;
     commits.truncate(LIMIT);
+    let visible: HashSet<_> = commits.iter().map(|commit| commit.id.as_str()).collect();
     let branches = git(
         directory,
         &[
@@ -107,6 +108,9 @@ pub(super) fn read_history(directory: &Path) -> Result<History, String> {
             else {
                 return Some(Err("Invalid branch reference"));
             };
+            if !visible.contains(tip) {
+                return None;
+            }
             Some(Ok(Branch {
                 name: name.into(),
                 reference: (*reference).into(),

@@ -66,7 +66,7 @@ impl Workspace {
         let project_panel = cx.new(|_| ProjectPanel::default());
         let editor = cx.new(|_| EditorArea::default());
         let terminal = cx.new(|_| TerminalDock::new());
-        let git_log = cx.new(GitLog::new);
+        let git_log = cx.new(|cx| GitLog::new(window, cx));
         let editor_log = cx.new(LogPanel::new);
         let commit_panel = cx.new(|cx| CommitPanel::new(window, cx));
         let branch_bar = cx.new(|_| BranchBar::new());
@@ -92,7 +92,7 @@ impl Workspace {
                     PanelEvent::Busy(busy) => this.lock_editors(*busy, cx),
                     PanelEvent::FilesChanged(root) => this.files_changed(root, window, cx),
                     PanelEvent::Review(patch) => this.editor.update(cx, |editor, cx| editor.open_patch("Codex · changes from this turn", patch, window, cx)),
-                    PanelEvent::Close => this.codex_visible=false,
+                    PanelEvent::Close => this.set_codex_visible(false, cx),
                 }
                 cx.notify();
             }),
@@ -234,6 +234,8 @@ impl Workspace {
                     window.push_notification(Notification::error(format!("Could not save recent projects: {error}")), cx);
                 }
                 this.project_root=Some(event.0.clone());
+                this.codex_visible = cx.global::<RecentProjects>().codex_open(&event.0);
+                if this.codex_visible { this.claude_visible = false; }
                 this.branch_bar.update(cx, |bar, cx| bar.set_directory(event.0.clone(), cx));
                 this.codex.update(cx,|panel,cx|{
                     panel.set_directory(event.0.clone(),cx);
@@ -364,6 +366,19 @@ impl Workspace {
         ProjectSearch::open(&search, window, cx);
     }
 
+    fn set_codex_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.codex_visible = visible;
+        if let Some(root) = &self.project_root
+            && let Err(error) = cx
+                .global_mut::<RecentProjects>()
+                .set_codex_open(root, visible)
+        {
+            self.codex.update(cx, |panel, cx| {
+                panel.fail(format!("Could not save Codex panel state: {error}"), cx)
+            });
+        }
+    }
+
     fn open_directory(&mut self, _: &OpenDirectory, _: &mut Window, cx: &mut Context<Self>) {
         self.open_project(None, cx);
     }
@@ -379,7 +394,7 @@ impl Workspace {
             return;
         }
         if self.codex.read(cx).busy() {
-            self.codex_visible = true;
+            self.set_codex_visible(true, cx);
             self.claude_visible = false;
             self.codex.update(cx, |panel, cx| {
                 panel.fail("Stop Codex before changing projects.", cx)
@@ -389,7 +404,7 @@ impl Workspace {
         }
         if self.claude.read(cx).busy() {
             self.claude_visible = true;
-            self.codex_visible = false;
+            self.set_codex_visible(false, cx);
             self.claude.update(cx, |panel, cx| {
                 panel.fail("Stop Claude before changing projects.", cx)
             });
@@ -510,7 +525,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(Self::show_commit_panel))
             .on_action(cx.listener(|this, _: &ShowCodex, window, cx| {
-                this.codex_visible = !this.codex_visible;
+                this.set_codex_visible(!this.codex_visible, cx);
                 if this.codex_visible {
                     this.claude_visible = false;
                     this.codex.update(cx, |panel, cx| panel.opened(window, cx));
@@ -520,7 +535,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShowClaude, window, cx| {
                 this.claude_visible = !this.claude_visible;
                 if this.claude_visible {
-                    this.codex_visible = false;
+                    this.set_codex_visible(false, cx);
                     this.claude.update(cx, |panel, cx| panel.opened(window, cx));
                 }
                 cx.notify();
@@ -711,7 +726,7 @@ impl Render for Workspace {
                                             .child(Tab::new().label("Claude"))
                                             .on_click(cx.listener(|this, index, window, cx| {
                                                 this.claude_visible = *index == 1;
-                                                this.codex_visible = !this.claude_visible;
+                                                this.set_codex_visible(!this.claude_visible, cx);
                                                 if this.claude_visible {
                                                     this.claude.update(cx, |panel, cx| panel.opened(window, cx));
                                                 } else {

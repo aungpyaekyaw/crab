@@ -8,6 +8,9 @@ It includes tabbed and split editing, project-wide search, an integrated termina
 Git diffs and merge tools, JavaScript/TypeScript language services, and Codex and
 Claude sidebars.
 
+Git Log loads the latest 1,000 commits. Each project remembers whether its Codex
+panel was open and restores it when reopened, including after restarting Crab.
+
 ## Setup and run
 
 Install stable Rust and the [GPUI platform prerequisites](https://gpui-kit.com/docs/installation/).

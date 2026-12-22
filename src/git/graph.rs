@@ -1,3 +1,5 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+
 use super::history::Commit;
 
 #[derive(Clone, Debug)]
@@ -15,6 +17,7 @@ pub(super) struct Row {
 }
 
 pub(super) fn layout(commits: &[Commit]) -> (Vec<Row>, usize) {
+    let visible: HashSet<_> = commits.iter().map(|commit| commit.id.as_str()).collect();
     let mut lanes: Vec<Option<(String, usize)>> = Vec::new();
     let mut next_color = 0;
     let mut width = 1;
@@ -46,7 +49,12 @@ pub(super) fn layout(commits: &[Commit]) -> (Vec<Row>, usize) {
             }
         }
         lanes[lane] = None;
-        for (index, parent) in commit.parents.iter().enumerate() {
+        for (index, parent) in commit
+            .parents
+            .iter()
+            .filter(|parent| visible.contains(parent.as_str()))
+            .enumerate()
+        {
             let target = lanes
                 .iter()
                 .position(|entry| entry.as_ref().is_some_and(|(id, _)| id == parent))
@@ -73,8 +81,8 @@ pub(super) fn layout(commits: &[Commit]) -> (Vec<Row>, usize) {
     (rows, width)
 }
 
-// Keep both ends of long connections; lane positions remain stable when toggling.
-pub(super) fn cut_long_edges(rows: &mut [Row]) {
+// Keep both ends of long connections, then reuse the space left by their hidden middles.
+pub(super) fn cut_long_edges(rows: &mut [Row]) -> usize {
     for start in 0..rows.len() {
         let edges = rows[start].edges.clone();
         for edge in edges {
@@ -113,6 +121,30 @@ pub(super) fn cut_long_edges(rows: &mut [Row]) {
             }
         }
     }
+    let mut lanes = HashMap::new();
+    let mut width = 1;
+    for row in rows {
+        let occupied: BTreeSet<_> = std::iter::once(row.lane)
+            .chain(row.edges.iter().flat_map(|edge| [edge.from.0, edge.to.0]))
+            .collect();
+        // Keep adjacent endpoints aligned; a lane can move only across a hidden gap.
+        lanes.retain(|original, _| occupied.contains(original));
+        for original in occupied {
+            if !lanes.contains_key(&original) {
+                let lane = (0..)
+                    .find(|lane| !lanes.values().any(|used| used == lane))
+                    .unwrap();
+                lanes.insert(original, lane);
+            }
+        }
+        row.lane = lanes[&row.lane];
+        for edge in &mut row.edges {
+            edge.from.0 = lanes[&edge.from.0];
+            edge.to.0 = lanes[&edge.to.0];
+        }
+        width = width.max(lanes.values().copied().max().unwrap_or(0) + 1);
+    }
+    width
 }
 
 fn insert(lanes: &mut Vec<Option<(String, usize)>>, id: &str, next_color: &mut usize) -> usize {

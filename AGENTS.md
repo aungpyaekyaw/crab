@@ -106,8 +106,13 @@ the hash button copies the full commit ID. Merge changes are compared with the
 first parent. Renames appear as a deletion and an addition.
 
 Git must be installed and available on PATH. History loads in the background,
-shows the latest 200 commits in topological order, and refreshes with **Refresh**
-or when opening another project. The graph and details scroll; drag the divider
+shows the latest 1000 commits in date order (children before parents), and refreshes with **Refresh**
+or when opening another project. Branch choices include only tips in the loaded
+history. Graph lanes include only displayed commits and are rebuilt when filters
+change, so hidden branches and parents outside the loaded history do not reserve space.
+**Git Log settings → Long Edges** is off by default: long connections show endpoint
+stubs and their hidden middle lanes are reused to keep the graph narrow. Enable it
+to restore the full connections. The graph and details scroll; drag the divider
 above the tool dock for more space. Switching tools preserves terminal sessions.
 Right-click a commit with a local or remote-tracking branch label to open
 **Branch 'name' → Merge 'name' into current-branch**. For example, **Branch

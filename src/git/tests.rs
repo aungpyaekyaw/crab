@@ -65,7 +65,7 @@ fn log_selects_commits_with_mouse_and_keyboard_and_clears_old_projects(cx: &mut 
     cx.update(gpui_kit::init);
     let mut view = None;
     let handle = cx.open_window(size(px(1000.), px(400.)), |window, cx| {
-        let log = cx.new(GitLog::new);
+        let log = cx.new(|cx| GitLog::new(window, cx));
         log.update(cx, |log, cx| log.set_directory(directory.0.clone(), cx));
         view = Some(log.clone());
         Root::new(log, window, cx)
@@ -200,7 +200,7 @@ fn branch_submenus_merge_and_resolve_each_file(cx: &mut TestAppContext) {
     let mut subscription = None;
     let mut view = None;
     let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
-        let log = cx.new(GitLog::new);
+        let log = cx.new(|cx| GitLog::new(window, cx));
         subscription = Some(log.update(cx, |_, cx| {
             cx.subscribe_in(
                 &cx.entity(),
@@ -344,7 +344,7 @@ fn cherry_pick_menu_resolves_conflicts_and_resumes_after_closing(cx: &mut TestAp
     let mut subscription = None;
     let mut view = None;
     let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
-        let log = cx.new(GitLog::new);
+        let log = cx.new(|cx| GitLog::new(window, cx));
         subscription = Some(log.update(cx, |_, cx| {
             cx.subscribe_in(
                 &cx.entity(),
@@ -469,7 +469,7 @@ fn merge_commit_cherry_pick_menu_selects_the_requested_parent(cx: &mut TestAppCo
     let mut view = None;
     cx.update(gpui_kit::init);
     let handle = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
-        let log = cx.new(GitLog::new);
+        let log = cx.new(|cx| GitLog::new(window, cx));
         let selected = selected.clone();
         subscription = Some(log.update(cx, |_, cx| {
             cx.subscribe(&cx.entity(), move |_, _, action: &super::GitAction, _| {
@@ -516,7 +516,7 @@ fn repository_dropdown_switches_history_and_keeps_selection_on_refresh(cx: &mut 
     cx.update(gpui_kit::init);
     let mut view = None;
     let handle = cx.open_window(size(px(480.), px(300.)), |window, cx| {
-        let log = cx.new(GitLog::new);
+        let log = cx.new(|cx| GitLog::new(window, cx));
         log.update(cx, |log, cx| log.set_directory(project.0.clone(), cx));
         view = Some(log.clone());
         Root::new(log, window, cx)
@@ -569,4 +569,43 @@ fn repository_dropdown_switches_history_and_keeps_selection_on_refresh(cx: &mut 
         assert_eq!(window.find("commit-message").value(), Some("beta"));
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn filtering_rebuilds_graph_without_hidden_branch_lanes(cx: &mut TestAppContext) {
+    let directory = repository();
+    let mut history = super::history::read_history(&directory.0).unwrap();
+    let root = history
+        .commits
+        .iter()
+        .find(|c| c.parents.is_empty())
+        .unwrap()
+        .clone();
+    let mut other = root;
+    other.id = "a".repeat(40);
+    other.parents = vec![history.commits.last().unwrap().id.clone()];
+    other.author = "Other Author <other@example.test>".into();
+    history.commits.insert(0, other);
+    cx.update(gpui_kit::init);
+    let handle = cx.add_window(|window, cx| {
+        let log = cx.new(|cx| GitLog::new(window, cx));
+        log.update(cx, |log, cx| {
+            log.history = Some(history);
+            log.apply_filters();
+            let all_width = log.lanes;
+            log.set_branch_filter(Some("refs/heads/main".into()), cx);
+            assert!(log.lanes < all_width);
+            assert_eq!(log.rows.len(), log.filtered_rows.len());
+            log.set_author_filter(Some("Other Author".into()), cx);
+            assert!(log.rows.is_empty());
+            assert_eq!(log.lanes, 1);
+            log.set_author_filter(None, cx);
+            log.set_branch_filter(Some("refs/heads/missing".into()), cx);
+            assert!(log.branch_filter.is_none());
+            assert_eq!(log.lanes, all_width);
+        });
+        Root::new(log, window, cx)
+    });
+    cx.update_window(handle.into(), |_, window, cx| window.render_frame(cx))
+        .unwrap();
 }

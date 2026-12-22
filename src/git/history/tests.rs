@@ -98,3 +98,85 @@ fn branch_membership_includes_ancestors_and_remotes_but_not_symbolic_aliases() {
     assert!(!branches.contains(&"origin/HEAD".to_owned()));
     assert!(super::containing_branches(&directory.0, "--all").is_err());
 }
+
+#[test]
+fn keeps_recent_head_visible_and_hides_old_tips_without_deleting_refs() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let directory = repository();
+    git(&directory, &["branch", "stale"]);
+    git(
+        &directory,
+        &["update-ref", "refs/remotes/origin/stale", "HEAD"],
+    );
+    let mut input = String::new();
+    for index in 1..=super::LIMIT + 1 {
+        let parent = if index == 1 {
+            "main".to_owned()
+        } else {
+            format!(":{}", index - 1)
+        };
+        input.push_str(&format!(
+            "commit refs/heads/main\nmark :{index}\ncommitter Test <test@example.test> {} +0000\ndata 6\nrecent\nfrom {parent}\n\n",
+            1700000000 + index,
+        ));
+    }
+    input.push_str(&format!(
+        "commit refs/heads/active\ncommitter Test <test@example.test> {} +0000\ndata 6\nactive\nfrom stale\n\n",
+        1700000000 + super::LIMIT,
+    ));
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(&directory.0)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    git(
+        &directory,
+        &["update-ref", "refs/remotes/origin/main", "main"],
+    );
+    git(&directory, &["symbolic-ref", "HEAD", "refs/heads/active"]);
+    let history = read_history(&directory.0).unwrap();
+    assert_eq!(history.commits.len(), 1000);
+    assert!(history.truncated);
+    assert_eq!(history.current_branch.as_deref(), Some("active"));
+    let head_row = history
+        .commits
+        .iter()
+        .position(|commit| commit.id == history.head)
+        .expect("Recent HEAD must not be crowded out by another branch's history");
+    assert!(head_row <= 2);
+    assert!(history.commits[head_row].refs.contains("HEAD -> active"));
+    assert_eq!(
+        history
+            .branches
+            .iter()
+            .map(|b| b.name.as_str())
+            .collect::<Vec<_>>(),
+        ["active", "main", "origin/main"]
+    );
+    assert!(!git(&directory, &["show-ref", "--verify", "refs/heads/stale"]).is_empty());
+    assert!(
+        !git(
+            &directory,
+            &["show-ref", "--verify", "refs/remotes/origin/stale"]
+        )
+        .is_empty()
+    );
+}

@@ -1,7 +1,9 @@
 use gpui_kit::{
     component::{
         ActiveTheme,
-        input::{Editor, EditorState, GutterDecoration, OverviewRulerDecoration, OverviewRulerLane},
+        input::{
+            Editor, EditorState, GutterDecoration, OverviewRulerDecoration, OverviewRulerLane,
+        },
         v_flex,
     },
     *,
@@ -83,7 +85,8 @@ impl Document {
         let baseline = self.change_base.as_deref().unwrap_or(&self.file.text);
         let changes = markers(baseline, &text);
         self.change_markers.set(changes.decorations, cx);
-        self.change_overview_markers.set(changes.overview_decorations, cx);
+        self.change_overview_markers
+            .set(changes.overview_decorations, cx);
         if self.change_previews != changes.previews {
             self.change_previews = changes.previews;
             self.change_preview_revision = self.change_preview_revision.wrapping_add(1);

@@ -1195,3 +1195,59 @@ fn language_badge_tracks_active_files_and_hides_for_diff_tabs(cx: &mut TestAppCo
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn codex_visibility_is_restored_per_project(cx: &mut TestAppContext) {
+    use crate::recent_projects::RecentProjects;
+    let directory = crate::test_support::TestDirectory::new();
+    let first = directory.0.join("first");
+    let second = directory.0.join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    let path = directory.0.join("recent-projects.json");
+    let mut recent = RecentProjects::load(path.clone());
+    recent.set_codex_open(&first, true).unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(RecentProjects::load(path.clone()));
+        let mut settings = crate::settings::Settings::load(directory.0.join("settings.json"));
+        settings.config.codex.executable = directory
+            .0
+            .join("missing-codex")
+            .to_string_lossy()
+            .into_owned();
+        cx.set_global(settings);
+    });
+    let mut workspace = None;
+    let handle = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(window, cx));
+        workspace = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let workspace = workspace.unwrap();
+    for (project, expected) in [(&first, true), (&second, false), (&first, true)] {
+        cx.update_window(handle.into(), |_, _, cx| {
+            workspace
+                .read(cx)
+                .project_panel
+                .clone()
+                .update(cx, |_, cx| {
+                    cx.emit(crate::project::DirectoryOpened(project.clone()));
+                });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(workspace.read(cx).codex_visible, expected);
+            assert_eq!(window.try_find("codex-panel").is_some(), expected);
+        })
+        .unwrap();
+    }
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("codex-close", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!RecentProjects::load(path).codex_open(&first));
+}
