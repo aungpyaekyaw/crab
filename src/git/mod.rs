@@ -65,6 +65,8 @@ pub(crate) struct GitLog {
     merge_error: Option<String>,
     _ff_task: Option<Task<()>>,
     _patch_task: Option<Task<()>>,
+    _fetch_task: Option<Task<()>>,
+    fetching: bool,
     branch_filter: Option<String>,
     author_filter: Option<String>,
     search_query: String,
@@ -110,6 +112,8 @@ impl GitLog {
             merge_error: None,
             _ff_task: None,
             _patch_task: None,
+            _fetch_task: None,
+            fetching: false,
             branch_filter: None,
             author_filter: None,
             search_query: String::new(),
@@ -304,6 +308,31 @@ impl GitLog {
                     Err(error) => this.error = Some(error),
                 }
                 cx.notify();
+            });
+        }));
+    }
+
+    fn fetch(&mut self, cx: &mut Context<Self>) {
+        let Some(directory) = self.directory.clone() else {
+            return;
+        };
+        self.fetching = true;
+        self.merge_error = None;
+        cx.notify();
+        self._fetch_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { history::git(&directory, &["fetch", "--all"]) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.fetching = false;
+                match result {
+                    Ok(_) => this.refresh(cx),
+                    Err(error) => {
+                        this.merge_error = Some(error);
+                        cx.notify();
+                    }
+                }
             });
         }));
     }
@@ -1108,6 +1137,16 @@ impl Render for GitLog {
                                 )
                             })
                     })
+                    .child(
+                        Button::new("fetch-git-log")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::ArrowDown)
+                            .accessibility_label("Fetch")
+                            .tooltip("Fetch all remotes")
+                            .disabled(self.fetching || self.merge_busy(cx))
+                            .on_click(cx.listener(|this, _, _, cx| this.fetch(cx))),
+                    )
                     .child(
                         Button::new("refresh-git-log")
                             .ghost()
