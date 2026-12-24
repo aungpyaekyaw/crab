@@ -102,6 +102,11 @@ pub(crate) fn init(cx: &mut App) {
             Some("Input && mode == editor"),
         ),
         KeyBinding::new(
+            "shift-f12",
+            gpui_kit::component::input::FindReferences,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
             "alt-enter",
             gpui_kit::component::input::ToggleCodeActions,
             Some("Input && mode == editor"),

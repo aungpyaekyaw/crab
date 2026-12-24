@@ -29,6 +29,7 @@ pub struct InputContextMenuCapabilities {
     selection: bool,
     masked: bool,
     go_to_definition: bool,
+    find_references: bool,
     code_actions: bool,
 }
 
@@ -66,6 +67,11 @@ impl InputContextMenuCapabilities {
 
     pub fn go_to_definition(mut self, go_to_definition: bool) -> Self {
         self.go_to_definition = go_to_definition;
+        self
+    }
+
+    pub fn find_references(mut self, find_references: bool) -> Self {
+        self.find_references = find_references;
         self
     }
 
@@ -112,6 +118,10 @@ impl InputContextMenuCapabilities {
 
     pub fn has_definition(&self) -> bool {
         self.go_to_definition
+    }
+
+    pub fn has_find_references(&self) -> bool {
+        self.find_references
     }
 
     pub fn has_code_actions(&self) -> bool {

@@ -29,10 +29,17 @@ pub(crate) struct CherryPickRequest {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct DeleteBranchRequest {
+    pub directory: PathBuf,
+    pub branch: String,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) enum GitAction {
     Merge(MergeRequest),
     MergeFastForward(MergeRequest),
     CherryPick(CherryPickRequest),
+    DeleteBranch(DeleteBranchRequest),
     Resume,
 }
 

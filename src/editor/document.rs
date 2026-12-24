@@ -1,9 +1,11 @@
 use gpui_kit::{
     component::{
         input::{
-            Editor, EditorState, GutterDecorationCollection, GutterStyle, InputEvent,
-            OverviewRulerDecorationCollection,
+            Copy, Cut, Editor, EditorState, FindReferences, GoToDefinition,
+            GutterDecorationCollection, GutterStyle, InputEvent, OverviewRulerDecorationCollection,
+            Paste, ToggleCodeActions,
         },
+        native_menu::NativeMenu,
         v_flex,
     },
     *,
@@ -92,6 +94,34 @@ impl Document {
         let settings = cx.observe_global_in::<Settings>(window, |this, window, cx| {
             this.connect_services(window, cx)
         });
+        input.update(cx, |input, _| {
+            input.on_context_menu(Rc::new(|_menu, capabilities, position, window, cx| {
+                let mut menu = NativeMenu::new();
+                if capabilities.is_editable() && capabilities.has_selection() {
+                    menu = menu.menu("Cut", Box::new(Cut));
+                }
+                if capabilities.is_copyable() {
+                    menu = menu.menu("Copy", Box::new(Copy));
+                }
+                if capabilities.is_editable() {
+                    menu = menu.menu("Paste", Box::new(Paste));
+                }
+                if capabilities.has_definition() || capabilities.has_find_references() {
+                    menu = menu.separator();
+                }
+                if capabilities.has_definition() {
+                    menu = menu.menu("Go to Definition", Box::new(GoToDefinition));
+                }
+                if capabilities.has_find_references() {
+                    menu = menu.menu("Find References", Box::new(FindReferences));
+                }
+                if capabilities.has_code_actions() {
+                    menu = menu.separator();
+                    menu = menu.menu("Code Actions…", Box::new(ToggleCodeActions));
+                }
+                menu.show(position, window, cx);
+            }));
+        });
         let mut document = Self {
             file,
             input,
@@ -139,6 +169,7 @@ impl Document {
             input.lsp_mut().completion_provider = Some(provider.clone());
             input.lsp_mut().code_action_providers = vec![provider.clone()];
             input.lsp_mut().definition_provider = Some(provider.clone());
+            input.lsp_mut().references_provider = Some(provider.clone());
             input.lsp_mut().hover_provider = Some(provider);
         });
         self.services = Some(services.clone());

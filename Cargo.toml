@@ -8,7 +8,7 @@ publish = false
 [workspace]
 members = ["vendor/gpui-terminal"]
 default-members = ["."]
-exclude = ["vendor/gpui-base"]
+exclude = ["vendor/gpui-base", "vendor/gpui-component"]
 resolver = "3"
 
 [dependencies]
@@ -34,3 +34,4 @@ gpui-kit = { version = "0.13.0", features = ["test-support"] }
 
 [patch.crates-io]
 gpui-base = { path = "vendor/gpui-base" }
+gpui-component = { path = "vendor/gpui-component" }

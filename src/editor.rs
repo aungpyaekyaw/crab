@@ -28,6 +28,9 @@ use document::Document;
 use file::TextFile;
 use layout::{PaneLayout, SplitDirection};
 
+pub(crate) struct ReferencesFound(pub Vec<lsp_types::Location>);
+impl EventEmitter<ReferencesFound> for EditorArea {}
+
 struct OpenTab {
     pane: usize,
     content: TabContent,
@@ -133,6 +136,14 @@ impl EditorArea {
         }
         Ok(format!("{kind}: {}\n{text}", document.file.path.display()))
     }
+    pub(crate) fn show_references(
+        &mut self,
+        locations: Vec<lsp_types::Location>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(ReferencesFound(locations));
+    }
+
     pub(crate) fn format_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(document) = self.active_document() {
             if self

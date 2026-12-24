@@ -24,7 +24,7 @@ mod history;
 mod merge;
 mod repositories;
 pub(crate) use merge::{CherryPickRequest, GitAction};
-use merge::{MergeRequest, Operation};
+use merge::{DeleteBranchRequest, MergeRequest, Operation};
 pub(crate) struct RepositoryChanged(pub PathBuf);
 pub(crate) struct CommitPatchRequested {
     pub title: String,
@@ -82,7 +82,7 @@ impl GitLog {
         });
         let search_subscription = cx.subscribe(&search_input, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.search_query = input.read(cx).value().to_owned();
+                this.search_query = input.read(cx).value().to_string();
                 this.apply_filters();
                 this.selected = this.filtered_rows.first().copied();
                 cx.notify();
@@ -167,6 +167,7 @@ impl GitLog {
             GitAction::Merge(request) => Some(&request.directory),
             GitAction::MergeFastForward(request) => Some(&request.directory),
             GitAction::CherryPick(request) => Some(&request.directory),
+            GitAction::DeleteBranch(request) => Some(&request.directory),
             GitAction::Resume => None,
         };
         if requested_directory.is_some_and(|requested| requested != &directory) {
@@ -194,9 +195,30 @@ impl GitLog {
             }));
             return;
         }
+        if let GitAction::DeleteBranch(request) = request {
+            self.merge_error = None;
+            cx.notify();
+            self._ff_task = Some(cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        history::git(&request.directory, &["branch", "-d", &request.branch])
+                            .map(|_| request.directory.clone())
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| match result {
+                    Ok(root) => {
+                        cx.emit(RepositoryChanged(root));
+                        this.refresh(cx);
+                    }
+                    Err(error) => this.merge_error(&error, cx),
+                });
+            }));
+            return;
+        }
         let (operation, label) = match &request {
             GitAction::Merge(request) => (Operation::Merge, request.branch.clone()),
-            GitAction::MergeFastForward(_) => unreachable!(),
+            GitAction::MergeFastForward(_) | GitAction::DeleteBranch(_) => unreachable!(),
             GitAction::CherryPick(request) => (
                 Operation::CherryPick,
                 request.commit.chars().take(8).collect(),
@@ -649,7 +671,11 @@ impl GitLog {
                         let log = log.clone();
                         let ff_request = request.clone();
                         let ff_log = log.clone();
-                        menu.item(
+                        let is_local = request.reference.starts_with("refs/heads/");
+                        let delete_branch = request.branch.clone();
+                        let delete_directory = request.directory.clone();
+                        let delete_log = log.clone();
+                        let menu = menu.item(
                             PopupMenuItem::new(format!(
                                 "Merge '{}' into {}",
                                 request.branch, request.current
@@ -669,7 +695,25 @@ impl GitLog {
                                     cx.emit(GitAction::MergeFastForward(ff_request.clone()))
                                 });
                             }),
-                        )
+                        );
+                        if is_local {
+                            let delete_request = DeleteBranchRequest {
+                                directory: delete_directory,
+                                branch: delete_branch.clone(),
+                            };
+                            menu.item(
+                                PopupMenuItem::new(format!("Delete '{delete_branch}'"))
+                                    .on_click(move |_, _, cx| {
+                                        let _ = delete_log.update(cx, |_, cx| {
+                                            cx.emit(GitAction::DeleteBranch(
+                                                delete_request.clone(),
+                                            ))
+                                        });
+                                    }),
+                            )
+                        } else {
+                            menu
+                        }
                     },
                 );
             }

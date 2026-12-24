@@ -193,9 +193,9 @@ pub trait InputExtras: Default + 'static {
         None
     }
 
-    /// What this mode can offer its context menu: go-to-definition, code actions.
-    fn context_menu_capabilities(&self) -> (bool, bool) {
-        (false, false)
+    /// What this mode can offer its context menu: go-to-definition, find-references, code actions.
+    fn context_menu_capabilities(&self) -> (bool, bool, bool) {
+        (false, false, false)
     }
 }
 

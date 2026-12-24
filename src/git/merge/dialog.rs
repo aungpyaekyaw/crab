@@ -75,7 +75,7 @@ impl MergeDialog {
             this.run(
                 move || match request {
                     GitAction::Merge(request) => super::start(&request),
-                    GitAction::MergeFastForward(_) => unreachable!(),
+                    GitAction::MergeFastForward(_) | GitAction::DeleteBranch(_) => unreachable!(),
                     GitAction::CherryPick(request) => crate::git::cherry_pick::start(&request),
                     GitAction::Resume => super::inspect(&directory),
                 },

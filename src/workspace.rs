@@ -1,18 +1,22 @@
 use gpui_kit::{
     component::{
         ActiveTheme, Sizable, WindowExt,
+        h_flex,
+        label::Label,
         notification::Notification,
         resizable::{h_resizable, resizable_panel, v_resizable},
+        scroll::ScrollableElement,
         tab::{Tab, TabBar},
         v_flex,
     },
+    prelude::FluentBuilder,
     *,
 };
 
 use crate::{
     claude::ClaudePanel,
     codex::{CodexPanel, PanelEvent},
-    editor::EditorArea,
+    editor::{EditorArea, ReferencesFound},
     editor_log::{EditorLog, LogPanel},
     git::{
         CommitPatchRequested, GitAction, GitLog, RepositoryChanged,
@@ -54,6 +58,8 @@ pub(crate) struct Workspace {
     claude_visible: bool,
     project_root: Option<std::path::PathBuf>,
     double_shift: DoubleShift,
+    references: Vec<lsp_types::Location>,
+    references_scroll: ScrollHandle,
     _search_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -73,6 +79,12 @@ impl Workspace {
         let codex = cx.new(|cx| CodexPanel::new(window, cx));
         let claude = cx.new(|cx| ClaudePanel::new(window, cx));
         let subscriptions = vec![
+            cx.subscribe_in(&editor, window, |this, _, event: &ReferencesFound, _window, cx| {
+                this.references = event.0.clone();
+                this.references_scroll.set_offset(point(px(0.), px(0.)));
+                this.bottom_tab = 3;
+                cx.notify();
+            }),
             cx.observe(&project_panel, |_, _, cx| cx.notify()),
             cx.observe_global::<EditorLog>(|this, cx| {
                 if !cx.global::<EditorLog>().entries.is_empty() {
@@ -322,6 +334,8 @@ impl Workspace {
             claude_visible: false,
             project_root: None,
             double_shift: DoubleShift::default(),
+            references: Vec::new(),
+            references_scroll: ScrollHandle::new(),
             _search_subscription: None,
             _subscriptions: subscriptions,
         }
@@ -472,6 +486,61 @@ impl Workspace {
         self.bottom_tab = 1;
         self.git_log.update(cx, |log, cx| log.show(window, cx));
         cx.notify();
+    }
+
+    fn render_references(&self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locations = self.references.clone();
+        let scroll = self.references_scroll.clone();
+        v_flex()
+            .id("references-panel")
+            .size_full()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .p_2()
+                    .child(format!("{} reference{}", locations.len(), if locations.len() == 1 { "" } else { "s" })),
+            )
+            .child(
+                v_flex()
+                    .id("references-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .p_2()
+                    .gap_1()
+                    .when(locations.is_empty(), |view| {
+                        view.child(
+                            Label::new("No references found.")
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                    })
+                    .children(locations.into_iter().enumerate().map(|(index, location)| {
+                        let path = url::Url::parse(location.uri.as_str())
+                            .ok()
+                            .and_then(|uri| uri.to_file_path().ok())
+                            .unwrap_or_default();
+                        let line = location.range.start.line + 1;
+                        let display = format!("{}:{}", path.display(), line);
+                        div()
+                            .id(("reference", index))
+                            .flex_shrink_0()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(cx.theme().accent.opacity(0.1)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.editor.update(cx, |editor, cx| {
+                                    editor.open_file_at(&path, Some(line), window, cx);
+                                });
+                                cx.notify();
+                            }))
+                            .child(Label::new(display).text_sm())
+                    }))
+                    .vertical_scrollbar(&scroll),
+            )
     }
 }
 
@@ -660,6 +729,7 @@ impl Render for Workspace {
                                                         .child(Tab::new().label("Terminal"))
                                                         .child(Tab::new().label("Git Log"))
                                                         .child(Tab::new().label("Editor Log"))
+                                                        .child(Tab::new().label("References"))
                                                         .on_click(cx.listener(
                                                             |this, index, window, cx| {
                                                                 this.bottom_tab = *index;
@@ -694,6 +764,7 @@ impl Render for Workspace {
                                                                 .editor_log
                                                                 .clone()
                                                                 .into_any_element(),
+                                                            3 => self.render_references(window, cx).into_any_element(),
                                                             _ => self
                                                                 .terminal
                                                                 .clone()

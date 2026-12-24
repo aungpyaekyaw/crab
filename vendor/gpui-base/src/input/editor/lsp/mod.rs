@@ -12,6 +12,7 @@ mod document_colors;
 mod hover;
 mod inlay_hints;
 mod overlay;
+mod references;
 mod semantic_tokens;
 
 pub use code_actions::*;
@@ -21,6 +22,7 @@ pub use document_colors::*;
 pub use hover::*;
 pub use inlay_hints::*;
 pub use overlay::*;
+pub use references::*;
 pub use semantic_tokens::*;
 
 /// Host hook to show a document when following an LSP location
@@ -48,6 +50,10 @@ pub struct Lsp {
     pub hover_provider: Option<Rc<dyn HoverProvider>>,
     /// The definition provider.
     pub definition_provider: Option<Rc<dyn DefinitionProvider>>,
+    /// The references provider.
+    pub references_provider: Option<Rc<dyn ReferencesProvider>>,
+    /// Optional host hook to display the list of reference locations (see [`ShowReferencesHandler`]).
+    pub show_references: Option<ShowReferencesHandler>,
     /// The document color provider.
     pub document_color_provider: Option<Rc<dyn DocumentColorProvider>>,
     /// The range semantic tokens provider.
@@ -79,6 +85,7 @@ pub struct Lsp {
     /// The request made by `ShowHover`, cancelled with the popover.
     pub(crate) _show_hover_task: Task<Result<()>>,
     pub(crate) _definition_task: Task<Result<()>>,
+    pub(crate) _references_task: Task<Result<()>>,
     pub(crate) _document_color_task: Task<()>,
     pub(crate) _semantic_tokens_task: Task<()>,
     pub(crate) _inlay_hint_task: Task<()>,
@@ -91,6 +98,8 @@ impl Default for Lsp {
             code_action_providers: vec![],
             hover_provider: None,
             definition_provider: None,
+            references_provider: None,
+            show_references: None,
             document_color_provider: None,
             completion_menu: CompletionMenuOptions::default(),
             completion_highlighter: Rc::new(highlight_prefix),
@@ -103,6 +112,7 @@ impl Default for Lsp {
             _hover_task: Task::ready(Ok(())),
             _show_hover_task: Task::ready(Ok(())),
             _definition_task: Task::ready(Ok(())),
+            _references_task: Task::ready(Ok(())),
             _document_color_task: Task::ready(()),
             _semantic_tokens_task: Task::ready(()),
             _inlay_hint_task: Task::ready(()),
@@ -149,6 +159,7 @@ impl Lsp {
         self._hover_task = Task::ready(Ok(()));
         self._show_hover_task = Task::ready(Ok(()));
         self._definition_task = Task::ready(Ok(()));
+        self._references_task = Task::ready(Ok(()));
         self._document_color_task = Task::ready(());
         self._semantic_tokens_task = Task::ready(());
         self._inlay_hint_task = Task::ready(());

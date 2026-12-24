@@ -15,6 +15,7 @@ mod definitions;
 mod imports;
 pub(crate) mod indicator;
 mod providers;
+mod references;
 pub(crate) use providers::Provider;
 pub(crate) use providers::editor_range;
 

@@ -6,8 +6,14 @@ use std::rc::Rc;
 impl EditorArea {
     pub(super) fn connect_navigation(&self, document: &Entity<Document>, cx: &mut Context<Self>) {
         let editor = cx.weak_entity();
+        let editor_for_refs = editor.clone();
         let source = document.downgrade();
         document.read(cx).input.clone().update(cx, |input, _| {
+            input.lsp_mut().show_references = Some(Rc::new(move |locations, _, cx| {
+                let _ = editor_for_refs.update(cx, |editor, cx| {
+                    editor.show_references(locations, cx);
+                });
+            }));
             input.lsp_mut().show_document = Some(Rc::new(move |params, window, cx| {
                 let params = params.clone();
                 let editor = editor.clone();
